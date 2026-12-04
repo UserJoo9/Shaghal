@@ -475,6 +475,7 @@ enum _Act {
   kindAll,
   kindAudio,
   kindVideo,
+  newFolder,
   importFiles,
   importFolder,
   moveFiles,
@@ -579,6 +580,8 @@ class _Header extends ConsumerWidget {
           ref.read(kindFilterProvider.notifier).set(KindFilter.audio);
         case _Act.kindVideo:
           ref.read(kindFilterProvider.notifier).set(KindFilter.video);
+        case _Act.newFolder:
+          _createNewFolderDialog(context, ref, s);
         case _Act.importFiles:
           _import(context, s, lib.importFiles);
         case _Act.importFolder:
@@ -618,6 +621,15 @@ class _Header extends ConsumerWidget {
               ],
             ),
           ),
+          if (!isFav) ...[
+            GlassIconButton(
+              icon: Icons.create_new_folder_rounded,
+              size: 46,
+              iconSize: 22,
+              onPressed: () => _createNewFolderDialog(context, ref, s),
+            ),
+            const SizedBox(width: 8),
+          ],
           GlassIconButton(
             icon: Icons.more_horiz_rounded,
             size: 46,
@@ -779,11 +791,14 @@ Future<void> _showMenu(
                             checked: sort == SortMode.name,
                             onTap: () => pick(_Act.sortName)),
                         const _MenuDivider(),
+                        _MenuItem(s.t('فولدر جديد', 'New folder'),
+                            icon: Icons.create_new_folder_rounded,
+                            onTap: () => pick(_Act.newFolder)),
                         _MenuItem(s.t('استيراد ملفات', 'Import files'),
                             icon: Icons.audio_file_rounded,
                             onTap: () => pick(_Act.importFiles)),
                         _MenuItem(s.t('استيراد فولدر', 'Import folder'),
-                            icon: Icons.create_new_folder_rounded,
+                            icon: Icons.drive_folder_upload_rounded,
                             onTap: () => pick(_Act.importFolder)),
                         _MenuItem(s.t('نقل ملفات لفولدر', 'Move files'),
                             icon: Icons.drive_file_move_rounded,
@@ -853,6 +868,52 @@ Future<void> _import(
   }
 }
 
+Future<void> _createNewFolderDialog(
+  BuildContext context,
+  WidgetRef ref,
+  S s, {
+  String parent = '',
+}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final ctrl = TextEditingController();
+  final name = await showDialog<String>(
+    context: context,
+    builder: (ctx) => Rtl(
+      child: AlertDialog(
+        title: Text(s.t('إنشاء فولدر جديد', 'New folder')),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: InputDecoration(
+            hintText: s.t('مثلاً: عمرو دياب أو أفلام', 'e.g. Artist or Clips'),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.t('إلغاء', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: Text(s.t('إنشاء', 'Create')),
+          ),
+        ],
+      ),
+    ),
+  );
+  ctrl.dispose();
+  if (name == null || name.isEmpty) return;
+  final created = await ref
+      .read(libraryProvider.notifier)
+      .createFolder(name, parent: parent);
+  if (created != null) {
+    _toast(
+      messenger,
+      s.t('تم إنشاء فولدر «$created»', 'Created folder "$created"'),
+    );
+  }
+}
+
 class _FolderEntry {
   const _FolderEntry(this.name, this.path, this.count);
   final String name;
@@ -860,14 +921,24 @@ class _FolderEntry {
   final int count;
 }
 
-Widget _emptyMessage(BuildContext context, S s) => Center(
+Widget _emptyMessage(
+  BuildContext context,
+  S s, {
+  bool insideFolder = false,
+}) =>
+    Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
         child: Text(
-          s.t(
-            'مفيش ملفات هنا.\nدوس على ⋯ فوق ← استيراد ملفات أو فولدر عشان تضيف ميديا.',
-            'No files here.\nTap ⋯ above → Import files or folder to add media.',
-          ),
+          insideFolder
+              ? s.t(
+                  'الفولدر ده فاضي لسه.\nدوس على + فوق عشان تضيف ملفات أو انقل إليه ملفات.',
+                  'This folder is empty.\nTap + above to add files or move files here.',
+                )
+              : s.t(
+                  'مفيش ملفات هنا.\nدوس على ⋯ فوق ← استيراد ملفات أو فولدر، أو أنشئ فولدر جديد.',
+                  'No files here.\nTap ⋯ above → Import files or folder, or create a new folder.',
+                ),
           textAlign: TextAlign.center,
           style: TextStyle(height: 1.7, color: context.fg70),
         ),
@@ -956,6 +1027,8 @@ class _FolderBodyState extends ConsumerState<_FolderBody> {
   Widget build(BuildContext context) {
     final path = widget.path;
     final lib = ref.watch(libraryProvider);
+    final diskFolders =
+        ref.watch(libraryFoldersProvider).value ?? const <String>[];
     final kind = ref.watch(kindFilterProvider);
     final s = ref.watch(stringsProvider);
     final cur = ref.watch(currentItemProvider).value;
@@ -968,8 +1041,12 @@ class _FolderBodyState extends ConsumerState<_FolderBody> {
         final folders = <String, _FolderEntry>{};
         final tracks = <MediaItem>[];
         final downloadTracks = <MediaItem>[];
+        final allNonEmptyFolders = <String>{};
 
         for (final i in all) {
+          if (i.folder.isNotEmpty) {
+            allNonEmptyFolders.add(i.folder);
+          }
           if (kind == KindFilter.audio && i.isVideo) continue;
           if (kind == KindFilter.video && !i.isVideo) continue;
           if (path.isEmpty && isDownloadsFolder(i.folder)) {
@@ -996,13 +1073,36 @@ class _FolderBodyState extends ConsumerState<_FolderBody> {
           }
         }
 
+        // إظهار الفولدرات الفاضية (سواء اتعملت من تطبيق الملفات أو من جوه البرنامج)
+        for (final df in diskFolders) {
+          if (path.isEmpty && isDownloadsFolder(df)) continue;
+          final parts = p.split(df);
+          if (parts.length <= target.length) continue;
+          var inside = true;
+          for (var k = 0; k < target.length; k++) {
+            if (parts[k] != target[k]) {
+              inside = false;
+              break;
+            }
+          }
+          if (!inside) continue;
+          final fp = p.joinAll(parts.sublist(0, target.length + 1));
+          if (folders.containsKey(fp)) continue;
+          final hasAnyMedia = allNonEmptyFolders.any(
+            (nf) => nf == fp || nf.startsWith('$fp/') || nf.startsWith('$fp\\'),
+          );
+          if (!hasAnyMedia) {
+            folders[fp] = _FolderEntry(parts[target.length], fp, 0);
+          }
+        }
+
         final folderList = folders.values.toList()
           ..sort((a, b) => naturalCompare(a.name, b.name));
         downloadTracks.sort((a, b) => naturalCompare(a.name, b.name));
         tracks.sort((a, b) => naturalCompare(a.name, b.name));
 
         if (folderList.isEmpty && downloadTracks.isEmpty && tracks.isEmpty) {
-          return _emptyMessage(context, s);
+          return _emptyMessage(context, s, insideFolder: path.isNotEmpty);
         }
 
         final rows = <Object>[
@@ -1077,12 +1177,17 @@ class _FolderBodyState extends ConsumerState<_FolderBody> {
                 index,
                 _FolderTile(
                   entry: row,
-                  subtitle: s.t('${row.count} ملف', '${row.count} files'),
+                  subtitle: row.count == 0
+                      ? s.t('فولدر فارغ', 'Empty folder')
+                      : s.t('${row.count} ملف', '${row.count} files'),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) => FolderPage(path: row.path, title: row.name),
                     ),
                   ),
+                  onLongPress: row.count == 0
+                      ? () => _showEmptyFolderActions(context, ref, s, row)
+                      : null,
                 ),
               );
             }
@@ -1222,6 +1327,14 @@ class FolderPage extends ConsumerWidget {
                         ),
                         const SizedBox(width: 8),
                         GlassIconButton(
+                          icon: Icons.create_new_folder_rounded,
+                          size: 46,
+                          iconSize: 22,
+                          onPressed: () =>
+                              _createNewFolderDialog(context, ref, s, parent: path),
+                        ),
+                        const SizedBox(width: 8),
+                        GlassIconButton(
                           icon: Icons.drive_file_move_rounded,
                           size: 46,
                           iconSize: 22,
@@ -1313,20 +1426,116 @@ class _FlatRow extends StatelessWidget {
   }
 }
 
+Future<void> _showEmptyFolderActions(
+  BuildContext context,
+  WidgetRef ref,
+  S s,
+  _FolderEntry entry,
+) async {
+  final act = await showModalBottomSheet<String>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    barrierColor: Colors.black.withValues(alpha: 0.55),
+    builder: (ctx) => Rtl(
+      child: GlassSheet(
+        radius: 28,
+        child: SafeArea(
+          top: false,
+          child: Material(
+            type: MaterialType.transparency,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: ctx.fg38,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    entry.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  ListTile(
+                    leading: const Icon(Icons.add_rounded),
+                    title: Text(s.t('استيراد ملفات هنا', 'Import files here')),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    onTap: () => Navigator.of(ctx).pop('import'),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.delete_rounded,
+                        color: Color(0xFFFF453A)),
+                    title: Text(
+                      s.t('حذف الفولدر الفارغ', 'Delete empty folder'),
+                      style: const TextStyle(color: Color(0xFFFF453A)),
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    onTap: () => Navigator.of(ctx).pop('delete'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  if (!context.mounted || act == null) return;
+  if (act == 'import') {
+    await _import(
+      context,
+      s,
+      () => ref.read(libraryProvider.notifier).importFilesInto(entry.path),
+    );
+  } else if (act == 'delete') {
+    final messenger = ScaffoldMessenger.of(context);
+    final ok = await ref
+        .read(libraryProvider.notifier)
+        .deleteEmptyFolder(entry.path);
+    if (ok) {
+      _toast(
+        messenger,
+        s.t('تم حذف فولدر «${entry.name}»', 'Deleted folder "${entry.name}"'),
+      );
+    }
+  }
+}
+
 class _FolderTile extends StatelessWidget {
   const _FolderTile({
     required this.entry,
     required this.subtitle,
     required this.onTap,
+    this.onLongPress,
   });
   final _FolderEntry entry;
   final String subtitle;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
     return _FlatRow(
       onTap: onTap,
+      onLongPress: onLongPress,
       child: Row(
         children: [
           Container(

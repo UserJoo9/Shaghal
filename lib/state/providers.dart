@@ -57,6 +57,35 @@ class LibraryNotifier extends AsyncNotifier<List<MediaItem>> {
     return r;
   }
 
+  /// ينشئ فولدر جديد داخل المكتبة (أو داخل فولدر أب) ويحدّث القائمة.
+  Future<String?> createFolder(String rawName, {String parent = ''}) async {
+    final clean = rawName
+        .replaceAll(RegExp(r'[\\/:*?"<>|]+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (clean.isEmpty) return null;
+    final root = await libraryRootPath();
+    final rel = parent.isEmpty ? clean : p.join(parent, clean);
+    await Directory(p.join(root, rel)).create(recursive: true);
+    await refresh();
+    return rel;
+  }
+
+  /// يحذف فولدر فارغ من الجهاز.
+  Future<bool> deleteEmptyFolder(String relFolder) async {
+    if (relFolder.isEmpty || isDownloadsFolder(relFolder)) return false;
+    final root = await libraryRootPath();
+    final dir = Directory(p.join(root, relFolder));
+    if (!await dir.exists()) return false;
+    try {
+      await dir.delete(recursive: false);
+      await refresh();
+      return true;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
   /// يحذف ملف نهائياً من الجهاز ويحدّث الحالة والمفضلة والمشغّل فوراً.
   Future<void> deleteItem(MediaItem item) async {
     await ref.read(playerProvider).onFileDeleted(item.path);
@@ -730,29 +759,47 @@ final incomingShareUrlProvider =
   IncomingShareUrlNotifier.new,
 );
 
-/// فولدرات الصوت المتاحة في المكتبة (باستثناء Downloads).
-final audioFoldersProvider = Provider<List<String>>((ref) {
-  final all = ref.watch(libraryProvider).value ?? const <MediaItem>[];
-  final set = <String>{};
-  for (final i in all) {
-    if (!i.isVideo && i.folder.isNotEmpty && !isDownloadsFolder(i.folder)) {
-      set.add(i.folder);
-    }
-  }
-  return set.toList()..sort(naturalCompare);
+/// كل الفولدرات الموجودة داخل المكتبة (بما فيها الفولدرات الفاضية).
+final libraryFoldersProvider = FutureProvider<List<String>>((ref) async {
+  ref.watch(libraryProvider);
+  return listLibraryFolders();
 });
 
-/// فولدرات الفيديو المتاحة في المكتبة (باستثناء Downloads).
-final videoFoldersProvider = Provider<List<String>>((ref) {
+List<String> _foldersForKind(Ref ref, {required bool wantVideo}) {
   final all = ref.watch(libraryProvider).value ?? const <MediaItem>[];
-  final set = <String>{};
+  final diskFolders =
+      ref.watch(libraryFoldersProvider).value ?? const <String>[];
+  final nonEmptyFolders = <String>{};
+  final matchingFolders = <String>{};
+
   for (final i in all) {
-    if (i.isVideo && i.folder.isNotEmpty && !isDownloadsFolder(i.folder)) {
-      set.add(i.folder);
+    if (i.folder.isEmpty || isDownloadsFolder(i.folder)) continue;
+    nonEmptyFolders.add(i.folder);
+    if (i.isVideo == wantVideo) {
+      matchingFolders.add(i.folder);
     }
   }
-  return set.toList()..sort(naturalCompare);
-});
+
+  for (final f in diskFolders) {
+    if (f.isEmpty || isDownloadsFolder(f)) continue;
+    final hasAnyMedia = nonEmptyFolders.any(
+      (nf) => nf == f || nf.startsWith('$f/') || nf.startsWith('$f\\'),
+    );
+    if (!hasAnyMedia) {
+      matchingFolders.add(f);
+    }
+  }
+
+  return matchingFolders.toList()..sort(naturalCompare);
+}
+
+/// فولدرات الصوت المتاحة في المكتبة (باستثناء Downloads، مع الفولدرات الفاضية).
+final audioFoldersProvider =
+    Provider<List<String>>((ref) => _foldersForKind(ref, wantVideo: false));
+
+/// فولدرات الفيديو المتاحة في المكتبة (باستثناء Downloads، مع الفولدرات الفاضية).
+final videoFoldersProvider =
+    Provider<List<String>>((ref) => _foldersForKind(ref, wantVideo: true));
 
 /// رابط سيرفر استخراج خارجي اختياري (Cobalt / yt-dlp API) لو المستخدم أضافه في الإعدادات.
 class CustomApiUrlNotifier extends Notifier<String> {
