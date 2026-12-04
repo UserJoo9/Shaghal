@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
@@ -33,55 +34,105 @@ void openFullPlayer(BuildContext context) {
   );
 }
 
-class MiniPlayer extends ConsumerWidget {
+class MiniPlayer extends ConsumerStatefulWidget {
   const MiniPlayer({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MiniPlayer> createState() => _MiniPlayerState();
+}
+
+class _MiniPlayerState extends ConsumerState<MiniPlayer> {
+  double _dragY = 0;
+  bool _dragging = false;
+
+  Future<void> _dismissTrack(PlayerController ctrl) async {
+    HapticFeedback.mediumImpact();
+    setState(() {
+      _dragging = false;
+      _dragY = 0;
+    });
+    await ctrl.stopAndClear();
+    ref.invalidate(currentItemProvider);
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final item = ref.watch(currentItemProvider).value;
     final playing = ref.watch(playingProvider).value ?? false;
     final ctrl = ref.watch(playerProvider);
     if (item == null) return const SizedBox.shrink();
 
+    final opacity = (1 - (_dragY / 110)).clamp(0.35, 1.0);
+
     // opaque: المنطقة الشفافة/الـ platform view بتخلّي اللمس يعدّي للقايمة اللي وراها
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => openFullPlayer(context),
-      child: Glass(
-        interactive: true,
-        radius: 34,
-        padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
-        child: Row(
-          children: [
-            Artwork(
-              path: item.path,
-              size: 46,
-              radius: 23,
-              isVideo: item.isVideo,
+      onVerticalDragStart: (_) => setState(() => _dragging = true),
+      onVerticalDragUpdate: (d) {
+        final next = (_dragY + d.delta.dy).clamp(0.0, 120.0);
+        if (next != _dragY) setState(() => _dragY = next);
+      },
+      onVerticalDragEnd: (d) {
+        final vy = d.velocity.pixelsPerSecond.dy;
+        if (_dragY > 28 || vy > 240) {
+          _dismissTrack(ctrl);
+        } else {
+          setState(() {
+            _dragging = false;
+            _dragY = 0;
+          });
+        }
+      },
+      onVerticalDragCancel: () => setState(() {
+        _dragging = false;
+        _dragY = 0;
+      }),
+      child: AnimatedOpacity(
+        duration: _dragging ? Duration.zero : const Duration(milliseconds: 180),
+        opacity: opacity,
+        child: AnimatedContainer(
+          duration:
+              _dragging ? Duration.zero : const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          transform: Matrix4.translationValues(0, _dragY, 0),
+          child: Glass(
+            interactive: true,
+            radius: 34,
+            padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
+            child: Row(
+              children: [
+                Artwork(
+                  path: item.path,
+                  size: 46,
+                  radius: 23,
+                  isVideo: item.isVideo,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    item.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                IconButton(
+                  icon: Icon(
+                    playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                    size: 30,
+                  ),
+                  color: context.fg,
+                  onPressed: ctrl.player.playOrPause,
+                ),
+                IconButton(
+                  icon: const Icon(Icons.skip_next_rounded, size: 30),
+                  color: context.fg,
+                  onPressed: ctrl.player.next,
+                ),
+              ],
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                item.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-            ),
-            IconButton(
-              icon: Icon(
-                playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                size: 30,
-              ),
-              color: context.fg,
-              onPressed: ctrl.player.playOrPause,
-            ),
-            IconButton(
-              icon: const Icon(Icons.skip_next_rounded, size: 30),
-              color: context.fg,
-              onPressed: ctrl.player.next,
-            ),
-          ],
+          ),
         ),
       ),
     );

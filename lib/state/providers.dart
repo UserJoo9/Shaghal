@@ -79,6 +79,7 @@ class LibraryNotifier extends AsyncNotifier<List<MediaItem>> {
     if (!await dir.exists()) return false;
     try {
       await dir.delete(recursive: false);
+      await ref.read(folderIconsProvider.notifier).removeFolder(relFolder);
       await refresh();
       return true;
     } on FileSystemException {
@@ -611,6 +612,23 @@ class PlayerController {
     );
   }
 
+  /// يوقف التشغيل تماماً ويمسح التراك الحالي ليختفي شريط التشغيل المصغّر.
+  Future<void> stopAndClear() async {
+    _ticker?.cancel();
+    queue = const [];
+    _lastKey = null;
+    await player.stop();
+    if (Platform.isIOS || Platform.isAndroid || Platform.isMacOS) {
+      try {
+        await (await AudioSession.instance).setActive(false);
+      } catch (_) {}
+    }
+    try {
+      final f = await _prefFile('last_play.json');
+      if (await f.exists()) await f.delete();
+    } catch (_) {}
+  }
+
   Future<void> onFileDeleted(String path) async {
     final cur = itemFor(player.state.playlist);
     if (cur?.path == path) {
@@ -663,6 +681,7 @@ class PlayerController {
   /// العنصر الحالي من الـ playlist. بنطابق بالمسار (مش بالرقم) عشان الـ shuffle
   /// بيغيّر ترتيب الـ playlist عن ترتيب القايمة الأصلية.
   MediaItem? itemFor(Playlist pl) {
+    if (queue.isEmpty) return null;
     final i = pl.index;
     if (i < 0 || i >= pl.medias.length) return null;
     final uri = pl.medias[i].uri;
@@ -829,3 +848,163 @@ class CustomApiUrlNotifier extends Notifier<String> {
 
 final customApiUrlProvider =
     NotifierProvider<CustomApiUrlNotifier, String>(CustomApiUrlNotifier.new);
+
+// ───────────────────────── أيقونات وصور الفولدرات ─────────────────────────
+
+/// شكل الفولدر المخصّص: إما أيقونة + لون من المجموعة المدمجة أو صورة مخصّصة.
+class FolderIconStyle {
+  const FolderIconStyle({this.iconId, this.colorHex, this.imageFileName});
+
+  final String? iconId;
+  final int? colorHex;
+  final String? imageFileName;
+
+  bool get isEmpty =>
+      iconId == null && colorHex == null && imageFileName == null;
+
+  factory FolderIconStyle.fromJson(Map<String, dynamic> m) => FolderIconStyle(
+        iconId: m['icon'] as String?,
+        colorHex: (m['color'] as num?)?.toInt(),
+        imageFileName: m['image'] as String?,
+      );
+
+  Map<String, dynamic> toJson() => {
+        if (iconId != null) 'icon': iconId,
+        if (colorHex != null) 'color': colorHex,
+        if (imageFileName != null) 'image': imageFileName,
+      };
+}
+
+class FolderIconsState {
+  const FolderIconsState({this.styles = const {}, this.imagesDir = ''});
+
+  final Map<String, FolderIconStyle> styles;
+  final String imagesDir;
+
+  String _norm(String relFolder) => relFolder.replaceAll('\\', '/').trim();
+
+  FolderIconStyle? styleFor(String relFolder) => styles[_norm(relFolder)];
+
+  String? imagePathFor(String relFolder) {
+    final name = styleFor(relFolder)?.imageFileName;
+    if (name == null || name.isEmpty || imagesDir.isEmpty) return null;
+    final full = p.join(imagesDir, name);
+    return File(full).existsSync() ? full : null;
+  }
+}
+
+class FolderIconsNotifier extends Notifier<FolderIconsState> {
+  @override
+  FolderIconsState build() {
+    _load();
+    return const FolderIconsState();
+  }
+
+  String _norm(String relFolder) => relFolder.replaceAll('\\', '/').trim();
+
+  Future<Directory> _imagesDir() async {
+    final d = await getApplicationSupportDirectory();
+    final dir = Directory(p.join(d.path, 'folder_icons'));
+    await dir.create(recursive: true);
+    return dir;
+  }
+
+  Future<void> _load() async {
+    try {
+      final dir = await _imagesDir();
+      final f = await _prefFile('folder_icons.json');
+      var styles = <String, FolderIconStyle>{};
+      if (await f.exists()) {
+        final decoded = jsonDecode(await f.readAsString());
+        if (decoded is Map<String, dynamic>) {
+          styles = {
+            for (final e in decoded.entries)
+              if (e.value is Map<String, dynamic>)
+                _norm(e.key):
+                    FolderIconStyle.fromJson(e.value as Map<String, dynamic>),
+          };
+        }
+      }
+      state = FolderIconsState(styles: styles, imagesDir: dir.path);
+    } catch (_) {}
+  }
+
+  Future<void> _save(Map<String, FolderIconStyle> styles) async {
+    try {
+      final f = await _prefFile('folder_icons.json');
+      await f.writeAsString(jsonEncode({
+        for (final e in styles.entries) e.key: e.value.toJson(),
+      }));
+    } catch (_) {}
+  }
+
+  Future<void> _deleteImageFile(String? fileName, String imagesDir) async {
+    if (fileName == null || fileName.isEmpty || imagesDir.isEmpty) return;
+    try {
+      final f = File(p.join(imagesDir, fileName));
+      if (await f.exists()) await f.delete();
+    } catch (_) {}
+  }
+
+  Future<void> setPreset(
+    String relFolder, {
+    String? iconId,
+    int? colorHex,
+  }) async {
+    final key = _norm(relFolder);
+    if (key.isEmpty) return;
+    final dir = state.imagesDir.isEmpty
+        ? (await _imagesDir()).path
+        : state.imagesDir;
+    final prev = state.styles[key];
+    await _deleteImageFile(prev?.imageFileName, dir);
+
+    final nextStyle = FolderIconStyle(iconId: iconId, colorHex: colorHex);
+    final nextMap = {...state.styles};
+    if (nextStyle.isEmpty) {
+      nextMap.remove(key);
+    } else {
+      nextMap[key] = nextStyle;
+    }
+    state = FolderIconsState(styles: nextMap, imagesDir: dir);
+    await _save(nextMap);
+  }
+
+  Future<bool> setImage(String relFolder, String sourcePath) async {
+    final key = _norm(relFolder);
+    if (key.isEmpty) return false;
+    final src = File(sourcePath);
+    if (!await src.exists()) return false;
+    final dir = await _imagesDir();
+    final ext = p.extension(sourcePath).isEmpty ? '.jpg' : p.extension(sourcePath);
+    final fileName =
+        'folder_${DateTime.now().microsecondsSinceEpoch}$ext';
+    await src.copy(p.join(dir.path, fileName));
+
+    final prev = state.styles[key];
+    await _deleteImageFile(prev?.imageFileName, dir.path);
+
+    final nextMap = {
+      ...state.styles,
+      key: FolderIconStyle(imageFileName: fileName),
+    };
+    state = FolderIconsState(styles: nextMap, imagesDir: dir.path);
+    await _save(nextMap);
+    return true;
+  }
+
+  Future<void> removeFolder(String relFolder) async {
+    final key = _norm(relFolder);
+    final prev = state.styles[key];
+    if (prev == null) return;
+    await _deleteImageFile(prev.imageFileName, state.imagesDir);
+    final nextMap = {...state.styles}..remove(key);
+    state = FolderIconsState(styles: nextMap, imagesDir: state.imagesDir);
+    await _save(nextMap);
+  }
+}
+
+final folderIconsProvider =
+    NotifierProvider<FolderIconsNotifier, FolderIconsState>(
+  FolderIconsNotifier.new,
+);

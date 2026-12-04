@@ -55,7 +55,10 @@ class ShaghalAudioHandler extends BaseAudioHandler with SeekHandler {
 
   void _updateItem() {
     final t = _c.itemFor(_c.player.state.playlist);
-    if (t == null) return;
+    if (t == null) {
+      mediaItem.add(null);
+      return;
+    }
     final d = _c.player.state.duration;
     final item = svc.MediaItem(
       id: t.path,
@@ -80,7 +83,13 @@ class ShaghalAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   void _broadcast() {
-    if (_c.queue.isEmpty) return;
+    if (_c.queue.isEmpty) {
+      playbackState.add(PlaybackState(
+        processingState: AudioProcessingState.idle,
+        playing: false,
+      ));
+      return;
+    }
     _sinceBroadcast
       ..reset()
       ..start();

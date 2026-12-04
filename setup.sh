@@ -20,6 +20,7 @@ PB=/usr/libexec/PlistBuddy
 # الملفات تظهر في تطبيق «الملفات» ← على iPhone ← Shaghal
 $PB -c "Add :UIFileSharingEnabled bool true" "$PLIST" || true
 $PB -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$PLIST" || true
+$PB -c "Add :NSPhotoLibraryUsageDescription string 'Choose custom folder cover photos from your photo library.'" "$PLIST" || true
 # تشغيل الصوت في الخلفية
 $PB -c "Add :UIBackgroundModes array" "$PLIST" || true
 $PB -c "Add :UIBackgroundModes:0 string audio" "$PLIST" || true

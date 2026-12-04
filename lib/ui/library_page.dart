@@ -1,15 +1,12 @@
 import 'dart:io';
 import 'dart:ui' show ImageFilter;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_design/liquid_design.dart'
-    show
-        LiquidGlass,
-        LiquidGlassFallback,
-        LiquidGlassShape,
-        LiquidGlassStyle;
+    show LiquidGlassNavigationBar, LiquidGlassNavItem, LiquidGlassStyle;
 import 'package:path/path.dart' as p;
 
 import '../models/media_item.dart';
@@ -209,12 +206,13 @@ class _NavBar extends ConsumerStatefulWidget {
 class _NavBarState extends ConsumerState<_NavBar> {
   KindFilter? _pending;
   int _token = 0;
+  int _lastMainIdx = 2;
 
   void _select(KindFilter target) {
     HapticFeedback.selectionClick();
     final my = ++_token;
     setState(() => _pending = target);
-    Future.delayed(const Duration(milliseconds: 200), () {
+    Future.delayed(const Duration(milliseconds: 240), () {
       if (!mounted || my != _token) return;
       ref.read(kindFilterProvider.notifier).set(target);
       setState(() => _pending = null);
@@ -334,6 +332,8 @@ class _NavBarState extends ConsumerState<_NavBar> {
 
     final effective = kind == KindFilter.all ? KindFilter.audio : kind;
     final mainIdx = mainTabs.indexWhere((t) => t.$3 == effective);
+    if (mainIdx >= 0) _lastMainIdx = mainIdx;
+    final activeIdx = mainIdx >= 0 ? mainIdx : _lastMainIdx;
     final extraIdx = extraTabs.indexWhere((t) => t.$3 == effective);
     final extraActive = extraIdx >= 0;
 
@@ -355,113 +355,22 @@ class _NavBarState extends ConsumerState<_NavBar> {
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: _GlassTabGroup(
-                tabs: mainTabs,
-                selectedIndex: mainIdx < 0 ? null : mainIdx,
+              child: LiquidGlassNavigationBar(
+                height: 66,
+                currentIndex: activeIdx,
+                activeColor: mainIdx < 0 ? context.fg54 : context.fg,
+                inactiveColor: context.fg54,
+                items: [
+                  for (final t in mainTabs)
+                    LiquidGlassNavItem(icon: Icon(t.$1), label: t.$2),
+                ],
                 onTap: (i) => _select(mainTabs[i].$3),
+                onReselect: (i) {
+                  if (mainIdx < 0) _select(mainTabs[i].$3);
+                },
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _GlassTabGroup extends StatelessWidget {
-  const _GlassTabGroup({
-    required this.tabs,
-    required this.selectedIndex,
-    required this.onTap,
-  });
-
-  final List<(IconData, String, KindFilter)> tabs;
-  final int? selectedIndex;
-  final ValueChanged<int> onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    const height = 66.0;
-    const pad = 4.0;
-
-    return LiquidGlass(
-      shape: const LiquidGlassShape.capsule(),
-      interactive: true,
-      fallback: LiquidGlassFallback.frosted,
-      fallbackBlurSigma: 22,
-      child: SizedBox(
-        height: height,
-        child: Padding(
-          padding: const EdgeInsets.all(pad),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final itemW = constraints.maxWidth / tabs.length;
-              final active = selectedIndex != null;
-              final idx = selectedIndex ?? 0;
-
-              return Stack(
-                children: [
-                  AnimatedPositioned(
-                    duration: const Duration(milliseconds: 240),
-                    curve: Curves.easeOutCubic,
-                    left: idx * itemW,
-                    top: 0,
-                    bottom: 0,
-                    width: itemW,
-                    child: IgnorePointer(
-                      child: AnimatedOpacity(
-                        duration: const Duration(milliseconds: 160),
-                        opacity: active ? 1 : 0,
-                        child: DecoratedBox(
-                          decoration: ShapeDecoration(
-                            shape: const StadiumBorder(),
-                            color: context.fg.withValues(alpha: 0.12),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Row(
-                    children: [
-                      for (var i = 0; i < tabs.length; i++)
-                        Expanded(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => onTap(i),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(
-                                  tabs[i].$1,
-                                  size: 23,
-                                  color: selectedIndex == i
-                                      ? context.fg
-                                      : context.fg54,
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  tabs[i].$2,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.fade,
-                                  softWrap: false,
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w600,
-                                    color: selectedIndex == i
-                                        ? context.fg
-                                        : context.fg54,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ],
-              );
-            },
-          ),
         ),
       ),
     );
@@ -476,6 +385,7 @@ enum _Act {
   kindAudio,
   kindVideo,
   newFolder,
+  customizeFolder,
   importFiles,
   importFolder,
   moveFiles,
@@ -582,6 +492,8 @@ class _Header extends ConsumerWidget {
           ref.read(kindFilterProvider.notifier).set(KindFilter.video);
         case _Act.newFolder:
           _createNewFolderDialog(context, ref, s);
+        case _Act.customizeFolder:
+          _openFolderCustomizeChooser(context, ref, s);
         case _Act.importFiles:
           _import(context, s, lib.importFiles);
         case _Act.importFolder:
@@ -794,6 +706,9 @@ Future<void> _showMenu(
                         _MenuItem(s.t('فولدر جديد', 'New folder'),
                             icon: Icons.create_new_folder_rounded,
                             onTap: () => pick(_Act.newFolder)),
+                        _MenuItem(s.t('تخصيص أيقونة فولدر', 'Customize folder icon'),
+                            icon: Icons.palette_rounded,
+                            onTap: () => pick(_Act.customizeFolder)),
                         _MenuItem(s.t('استيراد ملفات', 'Import files'),
                             icon: Icons.audio_file_rounded,
                             onTap: () => pick(_Act.importFiles)),
@@ -1029,6 +944,7 @@ class _FolderBodyState extends ConsumerState<_FolderBody> {
     final lib = ref.watch(libraryProvider);
     final diskFolders =
         ref.watch(libraryFoldersProvider).value ?? const <String>[];
+    final folderIcons = ref.watch(folderIconsProvider);
     final kind = ref.watch(kindFilterProvider);
     final s = ref.watch(stringsProvider);
     final cur = ref.watch(currentItemProvider).value;
@@ -1177,6 +1093,8 @@ class _FolderBodyState extends ConsumerState<_FolderBody> {
                 index,
                 _FolderTile(
                   entry: row,
+                  style: folderIcons.styleFor(row.path),
+                  imagePath: folderIcons.imagePathFor(row.path),
                   subtitle: row.count == 0
                       ? s.t('فولدر فارغ', 'Empty folder')
                       : s.t('${row.count} ملف', '${row.count} files'),
@@ -1185,9 +1103,8 @@ class _FolderBodyState extends ConsumerState<_FolderBody> {
                       builder: (_) => FolderPage(path: row.path, title: row.name),
                     ),
                   ),
-                  onLongPress: row.count == 0
-                      ? () => _showEmptyFolderActions(context, ref, s, row)
-                      : null,
+                  onLongPress: () =>
+                      _showFolderActions(context, ref, s, row),
                 ),
               );
             }
@@ -1426,7 +1343,490 @@ class _FlatRow extends StatelessWidget {
   }
 }
 
-Future<void> _showEmptyFolderActions(
+const _kFolderColors = <int>[
+  0xFF3A6BFF,
+  0xFF5E5CE6,
+  0xFFBF5AF2,
+  0xFFFF375F,
+  0xFFFF9F0A,
+  0xFF30D158,
+  0xFF32ADE6,
+  0xFF636366,
+];
+
+const _kFolderIcons = <(String, IconData)>[
+  ('folder', Icons.folder_rounded),
+  ('music', Icons.music_note_rounded),
+  ('album', Icons.album_rounded),
+  ('headphones', Icons.headphones_rounded),
+  ('mic', Icons.mic_rounded),
+  ('piano', Icons.piano_rounded),
+  ('eq', Icons.graphic_eq_rounded),
+  ('podcasts', Icons.podcasts_rounded),
+  ('star', Icons.star_rounded),
+  ('heart', Icons.favorite_rounded),
+  ('fire', Icons.local_fire_department_rounded),
+  ('bolt', Icons.bolt_rounded),
+  ('night', Icons.nightlight_round),
+  ('sun', Icons.wb_sunny_rounded),
+  ('sparkles', Icons.auto_awesome_rounded),
+  ('video', Icons.videocam_rounded),
+  ('movie', Icons.movie_rounded),
+  ('car', Icons.directions_car_rounded),
+  ('game', Icons.sports_esports_rounded),
+  ('diamond', Icons.diamond_rounded),
+];
+
+IconData _folderIconData(String? id) {
+  for (final e in _kFolderIcons) {
+    if (e.$1 == id) return e.$2;
+  }
+  return Icons.folder_rounded;
+}
+
+class _FolderAvatar extends StatelessWidget {
+  const _FolderAvatar({
+    this.style,
+    this.imagePath,
+    this.size = 56,
+    this.radius = 13,
+  });
+
+  final FolderIconStyle? style;
+  final String? imagePath;
+  final double size;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    if (imagePath != null) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: Image.file(
+          File(imagePath!),
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => _presetBox(),
+        ),
+      );
+    }
+    return _presetBox();
+  }
+
+  Widget _presetBox() {
+    final baseColor = Color(style?.colorHex ?? _kFolderColors.first);
+    final endColor = Color.lerp(baseColor, Colors.black, 0.52) ?? baseColor;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [baseColor, endColor],
+        ),
+      ),
+      child: Icon(
+        _folderIconData(style?.iconId),
+        color: Colors.white,
+        size: size * 0.5,
+      ),
+    );
+  }
+}
+
+Future<void> _openFolderCustomizeChooser(
+  BuildContext context,
+  WidgetRef ref,
+  S s,
+) async {
+  final allFolders = await listLibraryFolders();
+  final folders = [
+    for (final f in allFolders)
+      if (!isDownloadsFolder(f)) f,
+  ];
+  if (!context.mounted) return;
+  if (folders.isEmpty) {
+    _toast(
+      ScaffoldMessenger.of(context),
+      s.t('لا توجد فولدرات حالياً', 'No folders yet'),
+    );
+    return;
+  }
+  final chosen = await showModalBottomSheet<String>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    barrierColor: Colors.black.withValues(alpha: 0.55),
+    isScrollControlled: true,
+    builder: (ctx) => Consumer(
+      builder: (ctx, modalRef, _) {
+        final iconsState = modalRef.watch(folderIconsProvider);
+        return Rtl(
+          child: GlassSheet(
+            radius: 28,
+            child: SafeArea(
+              top: false,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(ctx).height * 0.65,
+                ),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SizedBox(height: 12),
+                      Center(
+                        child: Container(
+                          width: 40,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: ctx.fg38,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+                        child: Text(
+                          s.t('اختر فولدر لتخصيصه', 'Choose a folder'),
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Flexible(
+                        child: ListView.builder(
+                          shrinkWrap: true,
+                          padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
+                          itemCount: folders.length,
+                          itemBuilder: (_, i) {
+                            final f = folders[i];
+                            return ListTile(
+                              leading: _FolderAvatar(
+                                style: iconsState.styleFor(f),
+                                imagePath: iconsState.imagePathFor(f),
+                                size: 42,
+                                radius: 10,
+                              ),
+                              title: Text(
+                                f,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              onTap: () => Navigator.of(ctx).pop(f),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+  );
+  if (!context.mounted || chosen == null) return;
+  await _openFolderIconPicker(
+    context,
+    ref,
+    s,
+    _FolderEntry(p.basename(chosen), chosen, 0),
+  );
+}
+
+Future<void> _openFolderIconPicker(
+  BuildContext context,
+  WidgetRef ref,
+  S s,
+  _FolderEntry entry,
+) async {
+  Future<void> pickCustomImage(FileType type, {List<String>? exts}) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: type,
+        allowedExtensions: exts,
+        allowMultiple: false,
+      );
+      final path = result?.files.singleOrNull?.path;
+      if (path == null) return;
+      final ok = await ref
+          .read(folderIconsProvider.notifier)
+          .setImage(entry.path, path);
+      if (context.mounted && ok) {
+        Navigator.of(context).pop();
+        _toast(
+          messenger,
+          s.t('تم تعيين صورة الفولدر', 'Folder photo updated'),
+        );
+      }
+    } catch (_) {
+      _toast(messenger, s.t('تعذّر اختيار الصورة', 'Could not pick image'));
+    }
+  }
+
+  await showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    barrierColor: Colors.black.withValues(alpha: 0.55),
+    isScrollControlled: true,
+    builder: (ctx) => Consumer(
+      builder: (ctx, modalRef, _) {
+        final iconsState = modalRef.watch(folderIconsProvider);
+        final curStyle = iconsState.styleFor(entry.path);
+        final curImage = iconsState.imagePathFor(entry.path);
+        final selectedColor = curStyle?.colorHex ?? _kFolderColors.first;
+        final selectedIcon = curStyle?.iconId ?? 'folder';
+        final hasCustom = curStyle != null && !curStyle.isEmpty;
+
+        return Rtl(
+          child: GlassSheet(
+            radius: 28,
+            child: SafeArea(
+              top: false,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(ctx).height * 0.85,
+                ),
+                child: SingleChildScrollView(
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 12, 18, 16),
+                      child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 40,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: ctx.fg38,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          _FolderAvatar(
+                            style: curStyle,
+                            imagePath: curImage,
+                            size: 56,
+                            radius: 14,
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  entry.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  s.t(
+                                    'اختر أيقونة ولون أو صورة مخصّصة',
+                                    'Pick an icon & color or a custom photo',
+                                  ),
+                                  style:
+                                      TextStyle(fontSize: 12, color: ctx.fg54),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (hasCustom)
+                            TextButton(
+                              onPressed: () {
+                                HapticFeedback.selectionClick();
+                                modalRef
+                                    .read(folderIconsProvider.notifier)
+                                    .removeFolder(entry.path);
+                              },
+                              child: Text(s.t('افتراضي', 'Reset')),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton.icon(
+                              onPressed: () => pickCustomImage(FileType.image),
+                              icon: const Icon(Icons.photo_library_rounded,
+                                  size: 18),
+                              label: Text(s.t('صورة من المعرض', 'From Photos')),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () => pickCustomImage(
+                                FileType.custom,
+                                exts: const [
+                                  'jpg',
+                                  'jpeg',
+                                  'png',
+                                  'webp',
+                                  'heic',
+                                  'heif',
+                                ],
+                              ),
+                              icon:
+                                  const Icon(Icons.folder_open_rounded, size: 18),
+                              label: Text(s.t('من الملفات', 'From Files')),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        s.t('لون الأيقونة', 'Color'),
+                        style: _sectionLabel(ctx),
+                      ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        height: 36,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: _kFolderColors.length,
+                          separatorBuilder: (_, _) => const SizedBox(width: 10),
+                          itemBuilder: (_, i) {
+                            final hex = _kFolderColors[i];
+                            final active =
+                                curImage == null && selectedColor == hex;
+                            return GestureDetector(
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                modalRef
+                                    .read(folderIconsProvider.notifier)
+                                    .setPreset(
+                                      entry.path,
+                                      iconId: selectedIcon,
+                                      colorHex: hex,
+                                    );
+                              },
+                              child: Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: Color(hex),
+                                  border: Border.all(
+                                    color: active
+                                        ? Colors.white
+                                        : Colors.transparent,
+                                    width: 2.5,
+                                  ),
+                                ),
+                                child: active
+                                    ? const Icon(
+                                        Icons.check_rounded,
+                                        color: Colors.white,
+                                        size: 18,
+                                      )
+                                    : null,
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        s.t('الأيقونة', 'Icon'),
+                        style: _sectionLabel(ctx),
+                      ),
+                      const SizedBox(height: 10),
+                      GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: _kFolderIcons.length,
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 5,
+                          mainAxisSpacing: 10,
+                          crossAxisSpacing: 10,
+                          childAspectRatio: 1,
+                        ),
+                        itemBuilder: (_, i) {
+                          final (id, iconData) = _kFolderIcons[i];
+                          final active = curImage == null && selectedIcon == id;
+                          return GestureDetector(
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              modalRef
+                                  .read(folderIconsProvider.notifier)
+                                  .setPreset(
+                                    entry.path,
+                                    iconId: id,
+                                    colorHex: selectedColor,
+                                  );
+                            },
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 160),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(14),
+                                color: active
+                                    ? Color(selectedColor)
+                                        .withValues(alpha: 0.28)
+                                    : ctx.fgA(0.07),
+                                border: Border.all(
+                                  color: active
+                                      ? Color(selectedColor)
+                                      : ctx.fgA(0.12),
+                                  width: active ? 1.8 : 0.8,
+                                ),
+                              ),
+                              child: Icon(
+                                iconData,
+                                size: 24,
+                                color: active ? Colors.white : ctx.fg70,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 14),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton(
+                          onPressed: () => Navigator.of(ctx).pop(),
+                          child: Text(s.t('تم', 'Done')),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+      },
+    ),
+  );
+}
+
+Future<void> _showFolderActions(
   BuildContext context,
   WidgetRef ref,
   S s,
@@ -1471,6 +1871,17 @@ Future<void> _showEmptyFolderActions(
                   ),
                   const SizedBox(height: 10),
                   ListTile(
+                    leading: const Icon(Icons.palette_rounded),
+                    title: Text(s.t(
+                      'تغيير أيقونة أو صورة الفولدر',
+                      'Change folder icon or photo',
+                    )),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    onTap: () => Navigator.of(ctx).pop('icon'),
+                  ),
+                  ListTile(
                     leading: const Icon(Icons.add_rounded),
                     title: Text(s.t('استيراد ملفات هنا', 'Import files here')),
                     shape: RoundedRectangleBorder(
@@ -1478,18 +1889,19 @@ Future<void> _showEmptyFolderActions(
                     ),
                     onTap: () => Navigator.of(ctx).pop('import'),
                   ),
-                  ListTile(
-                    leading: const Icon(Icons.delete_rounded,
-                        color: Color(0xFFFF453A)),
-                    title: Text(
-                      s.t('حذف الفولدر الفارغ', 'Delete empty folder'),
-                      style: const TextStyle(color: Color(0xFFFF453A)),
+                  if (entry.count == 0)
+                    ListTile(
+                      leading: const Icon(Icons.delete_rounded,
+                          color: Color(0xFFFF453A)),
+                      title: Text(
+                        s.t('حذف الفولدر الفارغ', 'Delete empty folder'),
+                        style: const TextStyle(color: Color(0xFFFF453A)),
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      onTap: () => Navigator.of(ctx).pop('delete'),
                     ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    onTap: () => Navigator.of(ctx).pop('delete'),
-                  ),
                 ],
               ),
             ),
@@ -1499,7 +1911,9 @@ Future<void> _showEmptyFolderActions(
     ),
   );
   if (!context.mounted || act == null) return;
-  if (act == 'import') {
+  if (act == 'icon') {
+    await _openFolderIconPicker(context, ref, s, entry);
+  } else if (act == 'import') {
     await _import(
       context,
       s,
@@ -1525,11 +1939,15 @@ class _FolderTile extends StatelessWidget {
     required this.subtitle,
     required this.onTap,
     this.onLongPress,
+    this.style,
+    this.imagePath,
   });
   final _FolderEntry entry;
   final String subtitle;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
+  final FolderIconStyle? style;
+  final String? imagePath;
 
   @override
   Widget build(BuildContext context) {
@@ -1538,19 +1956,7 @@ class _FolderTile extends StatelessWidget {
       onLongPress: onLongPress,
       child: Row(
         children: [
-          Container(
-            width: 56,
-            height: 56,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(13),
-              gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xFF3A6BFF), Color(0xFF1B2A6B)],
-              ),
-            ),
-            child: const Icon(Icons.folder_rounded, color: Colors.white, size: 28),
-          ),
+          _FolderAvatar(style: style, imagePath: imagePath),
           const SizedBox(width: 14),
           Expanded(
             child: Column(
