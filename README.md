@@ -170,4 +170,4 @@ Issues and pull requests are welcome. If a build fails, include the relevant par
 
 ## License
 
-[MIT](LICENSE) © 2026 Youssef Alkhodary. Use it, modify it, share it.
+[Apache License 2.0](LICENSE) © 2026 Youssef Alkhodary. Use it, modify it, share it, keeping the license and [NOTICE](NOTICE).
