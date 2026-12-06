@@ -21,12 +21,12 @@ List<_Sec> _sections(bool ar) => ar
     ? const [
         _Sec(
             '1. الترخيص',
-            'يمنحك المطوّر ($kDeveloperName) ترخيصًا شخصيًا وغير حصري وغير قابل للنقل وقابلًا للإلغاء لاستخدام التطبيق على أجهزة Apple التي تملكها أو تتحكم بها، وفق هذه الشروط وشروط خدمات الوسائط من Apple. الكود المصدري منشور برخصة MIT، وهي تحكم الكود المصدري، بينما تحكم هذه الشروط استخدامك للتطبيق الموزَّع.'),
+            'يمنحك المطوّر ($kDeveloperName) ترخيصًا شخصيًا وغير حصري وغير قابل للنقل وقابلًا للإلغاء لاستخدام التطبيق على أجهزة Apple التي تملكها أو تتحكم بها، وفق هذه الشروط وشروط خدمات الوسائط من Apple. الكود المصدري منشور برخصة Apache 2.0، وهي تحكم الكود المصدري، بينما تحكم هذه الشروط استخدامك للتطبيق الموزَّع.'),
         _Sec('2. ملفاتك وخصوصيتك',
             'يشغّل شغل ملفات الوسائط المخزّنة على جهازك. لا توجد حسابات ولا إعلانات ولا أدوات تحليل، ولا يرفع التطبيق ملفاتك ولا يجمع بيانات شخصية. تبقى مكتبتك ومفضلتك وإعداداتك على جهازك. أنت وحدك المسؤول عن الملفات التي تستوردها وعن امتلاكك الحق في تشغيلها.'),
         _Sec('3. الاستخدام المقبول', 'توافق على عدم:', [
           'استخدام التطبيق لانتهاك حقوق النشر أو أي حقوق أخرى لأي شخص.',
-          'نسخ التطبيق أو تعديله أو عكس هندسته أو إعادة توزيعه إلا بما تسمح به رخصة MIT.',
+          'نسخ التطبيق أو تعديله أو عكس هندسته أو إعادة توزيعه إلا بما تسمح به رخصة Apache 2.0.',
           'استخدام التطبيق بما يخالف أي قانون معمول به.',
         ]),
         _Sec('4. البرمجيات التابعة لجهات خارجية',
@@ -53,12 +53,12 @@ List<_Sec> _sections(bool ar) => ar
       ]
     : const [
         _Sec('1. License',
-            'The Developer ($kDeveloperName) grants you a personal, non-exclusive, non-transferable, revocable license to use the App on Apple devices you own or control, subject to these Terms and the Apple Media Services Terms. The App\'s source code is released under the MIT License; that license governs the source code, while these Terms govern your use of the distributed App.'),
+            'The Developer ($kDeveloperName) grants you a personal, non-exclusive, non-transferable, revocable license to use the App on Apple devices you own or control, subject to these Terms and the Apple Media Services Terms. The App\'s source code is released under the Apache License 2.0; that license governs the source code, while these Terms govern your use of the distributed App.'),
         _Sec('2. Your files and privacy',
             'Shaghal plays media files stored on your device. It has no accounts, no ads and no analytics, and it does not upload your files or collect personal data. Your library, favorites and settings stay on your device. You remain solely responsible for the files you import and for having the right to play them.'),
         _Sec('3. Acceptable use', 'You agree not to:', [
           'use the App to infringe copyright or other rights of anyone;',
-          'copy, modify, reverse engineer or redistribute the App except as the MIT License allows;',
+          'copy, modify, reverse engineer or redistribute the App except as the Apache License 2.0 allows;',
           'use the App in violation of any applicable law.',
         ]),
         _Sec('4. Third-party software',

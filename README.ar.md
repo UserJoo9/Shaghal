@@ -170,6 +170,6 @@ flutter run -d windows
 
 ## الرخصة
 
-[MIT](LICENSE) © 2026 Youssef Alkhodary. استخدمه وعدّل عليه وشاركه.
+[Apache License 2.0](LICENSE) © 2026 Youssef Alkhodary. استخدمه وعدّل عليه وشاركه، مع الاحتفاظ بالرخصة وملف [NOTICE](NOTICE).
 
 </div>
