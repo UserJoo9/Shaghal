@@ -438,7 +438,7 @@ class _LinkAndQueueView extends ConsumerWidget {
               const SizedBox(height: 10),
               Text(
                 s.t(
-                  'تقدر كمان تعمل «مشاركة» لأي فيديو من يوتيوب أو تيك توك أو إنستجرام أو أي تطبيق إلى «شغل» وهيفتح التحميل تلقائياً.',
+                  'تقدر كمان تعمل «مشاركة» لأي فيديو من يوتيوب أو تيك توك أو إنستجرام أو أي تطبيق إلى «Shaghal» وهيفتح التحميل تلقائياً.',
                   'You can also Share any video from YouTube, TikTok, Instagram or Safari directly to Shaghal.',
                 ),
                 style: TextStyle(fontSize: 12, color: context.fg54, height: 1.45),

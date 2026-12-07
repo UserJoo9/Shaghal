@@ -132,7 +132,7 @@ class _ShaghalAppState extends ConsumerState<ShaghalApp> {
         .whenData((all) => ref.read(playerProvider).restore(all));
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'Shaghal - شغل',
+      title: 'Shaghal',
       theme: _theme(Brightness.light),
       darkTheme: _theme(Brightness.dark),
       themeMode: mode,
