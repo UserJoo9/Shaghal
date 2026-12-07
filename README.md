@@ -94,18 +94,23 @@ ios_templates/
   configure_ios.rb             Xcodeproj target, entitlements & build phase setup
 assets/icon/icon.png           app icon (1024x1024)
 setup.sh / setup.ps1           project generation scripts
-.github/workflows/ios.yml      CI build (unsigned IPA)
+.github/workflows/release.yml  builds the unsigned IPA and publishes a GitHub Release on version tags
 ```
 
 ## Getting started
 
-### Option A: build an IPA in the cloud (no Mac needed)
+### Option A: download the latest release (no Mac needed)
 
-1. Push this repository to GitHub.
-2. Open **Actions → Build iOS (unsigned IPA) → Run workflow**.
-3. Download the `Shaghal-ipa` artifact when the run finishes.
+Download **[Shaghal.ipa from the latest release](https://github.com/UserJoo9/Shaghal/releases/latest/download/Shaghal.ipa)**, or browse all versions on the [Releases page](https://github.com/UserJoo9/Shaghal/releases).
 
-The workflow runs on a macOS runner with the latest stable Xcode (native Liquid Glass requires the iOS 26 SDK).
+Releases are built automatically on a macOS runner with the latest stable Xcode (native Liquid Glass requires the iOS 26 SDK) whenever a stable version tag is pushed:
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+Only plain `vX.Y.Z` tags publish a release. The app's version is taken from the tag.
 
 ### Install the IPA on your iPhone from Windows or Linux
 
@@ -166,7 +171,7 @@ In-library search, repeat modes, custom playlists, lyrics, sleep timer, equalize
 
 ## Contributing
 
-Issues and pull requests are welcome. If a build fails, include the relevant part of the log (`flutter analyze` output or the failing GitHub Actions / Xcode step).
+Issues and pull requests are welcome. If a build fails, include the relevant part of the log (`flutter analyze` output or the failing release workflow / Xcode step).
 
 ## License
 
