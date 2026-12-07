@@ -1,12 +1,17 @@
-name: Build iOS (unsigned IPA)
+name: Release iOS (unsigned IPA)
 
+# يشتغل بس لما تعمل push لتاج نسخة مستقرة، مثلاً v1.0.0
+# (تاجات زي v1.0.0-beta مش هتطلّع ريليس)
 on:
-  workflow_dispatch:
   push:
-    branches: [main]
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: write
 
 jobs:
-  build:
+  release:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,11 +30,15 @@ jobs:
           chmod +x setup.sh
           ./setup.sh
 
+      # رقم النسخة جوّه التطبيق بيتاخد من التاج (v1.2.3 ← 1.2.3)
       - name: Build (no codesign)
         working-directory: app
         run: |
           set -o pipefail
-          flutter build ios --release --no-codesign -v 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+          VERSION="${GITHUB_REF_NAME#v}"
+          flutter build ios --release --no-codesign \
+            --build-name "$VERSION" --build-number "$GITHUB_RUN_NUMBER" \
+            -v 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
 
       # لو البناء فشل: اطبع الأخطاء الحقيقية (Dart / Swift / ObjC / Pods)
       - name: Show build errors
@@ -40,21 +49,6 @@ jobs:
           echo "===== last 120 lines ====="
           tail -n 120 build.log
 
-      # تشخيص: هل الزجاج النيتيف (UIGlassEffect) اتبنى فعلاً جوّه التطبيق؟
-      - name: Diagnose Liquid Glass support
-        working-directory: app
-        run: |
-          xcodebuild -version
-          echo "iphoneos SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
-          found=0
-          for f in build/ios/iphoneos/Runner.app/Frameworks/*.framework; do
-            b="$f/$(basename "$f" .framework)"
-            if strings "$b" 2>/dev/null | grep -q UIGlassEffect; then
-              echo "UIGlassEffect FOUND in $b"; found=1
-            fi
-          done
-          if [ "$found" = "0" ]; then echo "UIGlassEffect NOT FOUND in any framework"; fi
-
       - name: Package IPA
         working-directory: app
         run: |
@@ -62,7 +56,12 @@ jobs:
           cp -R build/ios/iphoneos/Runner.app Payload/
           zip -qr Shaghal.ipa Payload
 
-      - uses: actions/upload-artifact@v4
+      # اسم الملف ثابت (Shaghal.ipa) عشان لينك آخر نسخة يفضل شغال:
+      # https://github.com/UserJoo9/Shaghal/releases/latest/download/Shaghal.ipa
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
-          name: Shaghal-ipa
-          path: app/Shaghal.ipa
+          name: Shaghal ${{ github.ref_name }}
+          files: app/Shaghal.ipa
+          generate_release_notes: true
+          make_latest: true

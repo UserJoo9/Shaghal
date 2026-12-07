@@ -96,16 +96,23 @@ ios_templates/
   configure_ios.rb             ضبط الـ target والصلاحيات في Xcode
 assets/icon/icon.png           أيقونة التطبيق (1024x1024)
 setup.sh / setup.ps1           سكريبتات توليد المشروع
-.github/workflows/ios.yml      البناء على CI (IPA غير موقّعة)
+.github/workflows/release.yml  بناء IPA غير موقّعة ونشر Release مع كل تاج نسخة
 ```
 
 ## البدء
 
-### الطريقة (أ): بناء IPA على السحابة (من غير Mac)
+### الطريقة (أ): تحميل آخر إصدار (من غير Mac)
 
-1. ارفع الـ repo على GitHub.
-2. افتح **Actions ← Build iOS (unsigned IPA) ← Run workflow**.
-3. نزّل الملف `Shaghal-ipa` من الـ artifacts بعد انتهاء البناء.
+نزّل **[Shaghal.ipa من آخر إصدار](https://github.com/UserJoo9/Shaghal/releases/latest/download/Shaghal.ipa)**، أو شوف كل النسخ في [صفحة الـ Releases](https://github.com/UserJoo9/Shaghal/releases).
+
+الإصدارات بتتبني أوتوماتيك على macOS بآخر Xcode مستقر (الزجاج النيتيف محتاج iOS 26 SDK) لما يتعمل push لتاج نسخة مستقرة:
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+التاجات بصيغة `vX.Y.Z` بس هي اللي بتطلع Release، ورقم النسخة جوّه التطبيق بيتاخد من التاج.
 
 ### تركيب الـ IPA على iPhone من Windows أو Linux
 
@@ -166,7 +173,7 @@ flutter run -d windows
 
 ## المساهمة
 
-الـ Issues والـ Pull Requests مرحّب بيها. لو واجهت مشكلة في البناء، أرفق ناتج `flutter analyze` أو خطوة الخطأ في GitHub Actions / Xcode.
+الـ Issues والـ Pull Requests مرحّب بيها. لو واجهت مشكلة في البناء، أرفق ناتج `flutter analyze` أو خطوة الخطأ في الـ release workflow / Xcode.
 
 ## الرخصة
 
