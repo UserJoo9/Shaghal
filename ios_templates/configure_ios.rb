@@ -13,6 +13,14 @@ abort("Runner.xcodeproj not found at #{proj_path}") unless File.exist?(proj_path
 runner_dir = File.join(ios_dir, 'Runner')
 FileUtils.cp(File.join(templates_dir, 'Runner', 'ShaghalBridge.swift'), File.join(runner_dir, 'ShaghalBridge.swift'))
 FileUtils.cp(File.join(templates_dir, 'Runner', 'Runner.entitlements'), File.join(runner_dir, 'Runner.entitlements'))
+# Localized home-screen name. Info.plist keeps ASCII "Shaghal" because
+# SideStore/AltStore use it as the App ID name, which must be ASCII.
+APP_NAME_LOCALES = %w[en ar].freeze
+APP_NAME_LOCALES.each do |loc|
+  FileUtils.mkdir_p(File.join(runner_dir, "#{loc}.lproj"))
+  FileUtils.cp(File.join(templates_dir, 'Runner', "#{loc}.lproj", 'InfoPlist.strings'),
+               File.join(runner_dir, "#{loc}.lproj", 'InfoPlist.strings'))
+end
 
 # 2. Copy ShareExtension files
 ext_dir = File.join(ios_dir, 'ShareExtension')
@@ -53,6 +61,19 @@ unless runner_group.files.any? { |f| f.path == 'ShaghalBridge.swift' }
 end
 unless runner_group.files.any? { |f| f.path == 'Runner.entitlements' }
   runner_group.new_reference('Runner.entitlements')
+end
+
+infoplist_strings = runner_group.children.find { |c| c.isa == 'PBXVariantGroup' && c.name == 'InfoPlist.strings' }
+unless infoplist_strings
+  infoplist_strings = runner_group.new_variant_group('InfoPlist.strings')
+  APP_NAME_LOCALES.each do |loc|
+    ref = infoplist_strings.new_reference("#{loc}.lproj/InfoPlist.strings")
+    ref.name = loc
+  end
+  runner_target.resources_build_phase.add_file_reference(infoplist_strings)
+end
+APP_NAME_LOCALES.each do |loc|
+  project.root_object.known_regions << loc unless project.root_object.known_regions.include?(loc)
 end
 
 runner_target.build_configurations.each do |cfg|

@@ -30,7 +30,7 @@ if ($xml -notmatch 'UIFileSharingEnabled') {
 
 # اسم التطبيق تحت الأيقونة
 $xml = [IO.File]::ReadAllText($plist)
-$xml = [regex]::Replace($xml, '(<key>CFBundleDisplayName</key>\s*<string>)[^<]*(</string>)', '${1}Shaghal - شغل${2}')
+$xml = [regex]::Replace($xml, '(<key>CFBundleDisplayName</key>\s*<string>)[^<]*(</string>)', '${1}Shaghal${2}')
 [IO.File]::WriteAllText($plist, $xml, (New-Object Text.UTF8Encoding($false)))
 
 flutter pub get

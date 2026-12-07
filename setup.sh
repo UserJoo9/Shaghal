@@ -33,8 +33,9 @@ $PB -c "Add :CFBundleURLTypes:0:CFBundleTypeRole string Editor" "$PLIST" || true
 $PB -c "Add :CFBundleURLTypes:0:CFBundleURLName string com.yalkhodary.shaghal" "$PLIST" || true
 $PB -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" "$PLIST" || true
 $PB -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string shaghal" "$PLIST" || true
-# اسم التطبيق تحت الأيقونة
-$PB -c "Set :CFBundleDisplayName 'Shaghal - شغل'" "$PLIST" || $PB -c "Add :CFBundleDisplayName string 'Shaghal - شغل'" "$PLIST"
+# اسم التطبيق تحت الأيقونة: لازم ASCII هنا عشان SideStore/AltStore بيرفضوا الحروف العربي في اسم الـ App ID.
+# الاسم بالعربي بيتحط من en.lproj وar.lproj/InfoPlist.strings (configure_ios.rb)
+$PB -c "Set :CFBundleDisplayName Shaghal" "$PLIST" || $PB -c "Add :CFBundleDisplayName string Shaghal" "$PLIST"
 
 # إضافة Share Extension وجسر AVFoundation للدمج/استخراج الصوت
 if [ -d "../ios_templates" ]; then
