@@ -1,3 +1,0 @@
-/* Home-screen name. Info.plist keeps the ASCII "Shaghal" because
-   sideloading tools (SideStore, AltStore) reject non-ASCII App ID names. */
-"CFBundleDisplayName" = "Shaghal - شغل";
