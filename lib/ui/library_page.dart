@@ -21,6 +21,105 @@ import 'glass.dart';
 import 'legal_page.dart';
 import 'now_playing.dart';
 
+/// كل مرة المستخدم يدوس على زرار "روح للتراك" بنزوّد الرقم ده، وكل قايمة
+/// بتراقبه وتنفّذ القفزة لو التراك الشغّال جواها.
+class LocateTickNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+  void bump() => state++;
+}
+
+final locateTickProvider =
+    NotifierProvider<LocateTickNotifier, int>(LocateTickNotifier.new);
+
+String _normLocatePath(String path) => path.replaceAll('\\', '/');
+
+/// مسارات القوايم اللي اتخبّى فيها زرار "روح للتراك" بعد ما وصل للتراك.
+/// أول ما المستخدم يسكرول بعيد، المسار بيتشال والزرار يرجع يظهر.
+class LocateHiddenNotifier extends Notifier<Set<String>> {
+  @override
+  Set<String> build() => const {};
+
+  void hide(String path) {
+    final key = _normLocatePath(path);
+    if (state.contains(key)) return;
+    state = {...state, key};
+  }
+
+  void show(String path) {
+    final key = _normLocatePath(path);
+    if (!state.contains(key)) return;
+    state = state.where((p) => p != key).toSet();
+  }
+
+  void showAll() => state = const {};
+}
+
+final locateHiddenProvider =
+    NotifierProvider<LocateHiddenNotifier, Set<String>>(
+        LocateHiddenNotifier.new);
+
+/// يودّي على التراك الشغّال من أي قايمة: يفتح الفولدر بتاعه (لو مش جواه)
+/// ويبدّل لتاب المزيكا/الفيديو المناسب، وبعدها القايمة نفسها بتقفز للصف.
+void _locateCurrentTrack(BuildContext context, WidgetRef ref) {
+  final item = ref.read(currentItemProvider).value;
+  if (item == null) return;
+  HapticFeedback.selectionClick();
+
+  ref
+      .read(kindFilterProvider.notifier)
+      .set(item.isVideo ? KindFilter.video : KindFilter.audio);
+  ref.read(sortModeProvider.notifier).set(SortMode.folder);
+  ref.read(locateHiddenProvider.notifier).showAll();
+
+  final nav = Navigator.of(context);
+  nav.popUntil((route) => route.isFirst);
+
+  final folder = item.folder;
+  final downloads = folder.isEmpty || isDownloadsFolder(folder);
+  if (!downloads) {
+    final parts = p.split(folder);
+    for (var i = 0; i < parts.length; i++) {
+      final path = p.joinAll(parts.sublist(0, i + 1));
+      nav.push(MaterialPageRoute<void>(
+        builder: (_) => FolderPage(path: path, title: parts[i]),
+      ));
+    }
+  }
+  ref.read(locateTickProvider.notifier).bump();
+}
+
+/// الزرار العايم اللي فوق المشغّل الصغير: يوصل للتراك في أي قايمة.
+/// بيختفي بعد ما يوصل للتراك في نفس الفولدر، وبيرجع لما تسكرول بعيد.
+class _LocateTrackButton extends ConsumerWidget {
+  const _LocateTrackButton({this.folderPath});
+
+  /// مسار القايمة اللي الزرار بيتخبّى فيها بعد الوصول ('' = جذر المكتبة).
+  /// null = قايمة مش بتتبّع الوصول (المفضلة/القوايم المسطّحة) فالزرار ظاهر دايماً.
+  final String? folderPath;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final hidden = folderPath != null &&
+        ref
+            .watch(locateHiddenProvider)
+            .contains(_normLocatePath(folderPath!));
+    return AnimatedOpacity(
+      opacity: hidden ? 0 : 1,
+      duration: const Duration(milliseconds: 200),
+      child: IgnorePointer(
+        ignoring: hidden,
+        child: GlassIconButton(
+          icon: Icons.near_me_rounded,
+          size: 46,
+          iconSize: 22,
+          onPressed: () => _locateCurrentTrack(context, ref),
+        ),
+      ),
+    );
+  }
+}
+
 sealed class _Row {}
 
 class _HeaderRow extends _Row {
@@ -47,6 +146,11 @@ class LibraryPage extends ConsumerWidget {
     final s = ref.watch(stringsProvider);
     final hasCurrent =
         ref.watch(currentItemProvider.select((v) => v.value != null));
+    final showLocate = hasCurrent &&
+        (kindTab == KindFilter.favorites ||
+            kindTab == KindFilter.video ||
+            kindTab == KindFilter.audio ||
+            kindTab == KindFilter.all);
 
     return Rtl(child: Scaffold(
       body: GlassBackground(
@@ -93,6 +197,20 @@ class LibraryPage extends ConsumerWidget {
               ),
               if (!keyboardOpen) ...[
                 const _BottomFade(height: 230),
+                if (showLocate)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: MediaQuery.paddingOf(context).bottom + 142,
+                    child: Center(
+                      child: _LocateTrackButton(
+                        folderPath: sort == SortMode.folder &&
+                                kindTab != KindFilter.favorites
+                            ? ''
+                            : null,
+                      ),
+                    ),
+                  ),
                 if (hasCurrent)
                   Positioned(
                     left: 12,
@@ -895,35 +1013,27 @@ class _FolderBodyState extends ConsumerState<_FolderBody> {
   final _firstKey = GlobalKey();
   final _targetKey = GlobalKey();
   double _rowH = 72;
-  bool _onScreen = false;
+  int _targetIndex = -1;
+  int _handledLocateTick = 0;
+  bool _autoScrolling = false;
+  late final LocateHiddenNotifier _hidden;
 
   @override
   void initState() {
     super.initState();
-    _ctrl.addListener(_checkVisible);
+    _hidden = ref.read(locateHiddenProvider.notifier);
+    _ctrl.addListener(_onUserScroll);
   }
 
-  /// الصف الشغّال ظاهر بالكامل على الشاشة؟ (الزرار يختفي وقتها)
-  void _checkVisible() {
-    var vis = false;
-    final ctx = _targetKey.currentContext;
-    if (ctx != null && ctx.mounted) {
-      final box = ctx.findRenderObject();
-      final vp = Scrollable.maybeOf(ctx)?.context.findRenderObject();
-      if (box is RenderBox &&
-          box.hasSize &&
-          vp is RenderBox &&
-          vp.hasSize) {
-        final top = box.localToGlobal(Offset.zero, ancestor: vp).dy;
-        vis = top >= 0 && top + box.size.height <= vp.size.height;
-      }
-    }
-    if (vis != _onScreen && mounted) setState(() => _onScreen = vis);
+  /// أي سكرول من المستخدم (مش القفزة الأوتوماتيك) يرجّع الزرار يظهر تاني.
+  void _onUserScroll() {
+    if (!_autoScrolling) _hidden.show(widget.path);
   }
 
   @override
   void dispose() {
-    _ctrl.removeListener(_checkVisible);
+    _ctrl.removeListener(_onUserScroll);
+    _hidden.show(widget.path);
     _ctrl.dispose();
     super.dispose();
   }
@@ -935,27 +1045,49 @@ class _FolderBodyState extends ConsumerState<_FolderBody> {
     if (h != null && h > 20) _rowH = h;
   }
 
+  /// القفزة المطلوبة من زرار "روح للتراك": ينفّذها بس لو التراك الشغّال
+  /// جوه الفولدر ده (أو في التحميلات/الجذر لو إحنا في الجذر).
+  void _maybeLocate() {
+    if (!mounted) return;
+    final cur = ref.read(currentItemProvider).value;
+    if (cur == null) return;
+    final folder = cur.folder.replaceAll('\\', '/');
+    final mine = widget.path.replaceAll('\\', '/');
+    final here = mine.isEmpty
+        ? (folder.isEmpty || isDownloadsFolder(folder))
+        : folder == mine;
+    if (!here || _targetIndex < 0) return;
+    _goTo(_targetIndex);
+  }
+
   /// يوصّل للصف الشغّال: يقفز بالتقدير لحد ما الصف يتبني، وبعدين يظبطه في النص.
+  /// بعد ما يوصل، الزرار يختفي في القايمة دي لحد ما المستخدم يسكرول تاني.
   Future<void> _goTo(int index) async {
-    for (var i = 0; i < 4; i++) {
-      if (!mounted || !_ctrl.hasClients) return;
-      if (_targetKey.currentContext != null) break;
-      final est = (4 + _rowH * index)
-          .clamp(0.0, _ctrl.position.maxScrollExtent)
-          .toDouble();
-      await _ctrl.animateTo(est,
-          duration: const Duration(milliseconds: 280),
-          curve: Curves.easeInOut);
-      await WidgetsBinding.instance.endOfFrame;
-    }
-    final ctx = _targetKey.currentContext;
-    if (ctx != null && ctx.mounted) {
-      await Scrollable.ensureVisible(
-        ctx,
-        alignment: 0.4,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeInOut,
-      );
+    _autoScrolling = true;
+    try {
+      for (var i = 0; i < 4; i++) {
+        if (!mounted || !_ctrl.hasClients) return;
+        if (_targetKey.currentContext != null) break;
+        final est = (4 + _rowH * index)
+            .clamp(0.0, _ctrl.position.maxScrollExtent)
+            .toDouble();
+        await _ctrl.animateTo(est,
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeInOut);
+        await WidgetsBinding.instance.endOfFrame;
+      }
+      final ctx = _targetKey.currentContext;
+      if (ctx != null && ctx.mounted) {
+        await Scrollable.ensureVisible(
+          ctx,
+          alignment: 0.4,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeInOut,
+        );
+      }
+    } finally {
+      _autoScrolling = false;
+      _hidden.hide(widget.path);
     }
   }
 
@@ -1088,9 +1220,16 @@ class _FolderBodyState extends ConsumerState<_FolderBody> {
           }
         }
 
+        _targetIndex = targetIndex;
+        final locateTick = ref.watch(locateTickProvider);
+        if (locateTick != _handledLocateTick) {
+          _handledLocateTick = locateTick;
+          WidgetsBinding.instance
+              .addPostFrameCallback((_) => _maybeLocate());
+        }
+
         WidgetsBinding.instance.addPostFrameCallback((_) {
           _measure();
-          _checkVisible();
         });
 
         Widget keyed(int index, Widget child) {
@@ -1188,36 +1327,7 @@ class _FolderBodyState extends ConsumerState<_FolderBody> {
           },
         ));
 
-        if (targetIndex < 0) return list;
-
-        return Stack(
-          children: [
-            list,
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: MediaQuery.paddingOf(context).bottom + 96,
-              child: Center(
-                child: IgnorePointer(
-                  ignoring: _onScreen,
-                  child: AnimatedOpacity(
-                    opacity: _onScreen ? 0 : 1,
-                    duration: const Duration(milliseconds: 200),
-                    child: GlassIconButton(
-                  icon: Icons.near_me_rounded,
-                  size: 46,
-                  iconSize: 22,
-                  onPressed: () {
-                    HapticFeedback.selectionClick();
-                    _goTo(targetIndex);
-                  },
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
+        return list;
       },
     );
   }
@@ -1319,6 +1429,13 @@ class FolderPage extends ConsumerWidget {
                 ],
               ),
               const _BottomFade(height: 150),
+              if (hasCurrent)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: MediaQuery.paddingOf(context).bottom + 78,
+                  child: Center(child: _LocateTrackButton(folderPath: path)),
+                ),
               if (hasCurrent)
                 Positioned(
                   left: 12,
