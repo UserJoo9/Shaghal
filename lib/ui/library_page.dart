@@ -104,18 +104,24 @@ class _LocateTrackButton extends ConsumerWidget {
         ref
             .watch(locateHiddenProvider)
             .contains(_normLocatePath(folderPath!));
-    return AnimatedOpacity(
-      opacity: hidden ? 0 : 1,
+    // لما يوصل للتراك الزرار بيختفي والمساحة بتتقفل عشان المشغّل ياخد
+    // العرض كله، ولما المستخدم يعمل scroll تاني بيرجع.
+    return AnimatedSize(
       duration: const Duration(milliseconds: 200),
-      child: IgnorePointer(
-        ignoring: hidden,
-        child: GlassIconButton(
-          icon: Icons.near_me_rounded,
-          size: 46,
-          iconSize: 22,
-          onPressed: () => _locateCurrentTrack(context, ref),
-        ),
-      ),
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.centerRight,
+      child: hidden
+          ? const SizedBox.shrink()
+          : Padding(
+              // الزرار على يمين المشغّل: الفاصل على شماله.
+              padding: const EdgeInsets.only(left: 8),
+              child: GlassIconButton(
+                icon: Icons.near_me_rounded,
+                size: 46,
+                iconSize: 22,
+                onPressed: () => _locateCurrentTrack(context, ref),
+              ),
+            ),
     );
   }
 }
@@ -197,26 +203,29 @@ class LibraryPage extends ConsumerWidget {
               ),
               if (!keyboardOpen) ...[
                 const _BottomFade(height: 230),
-                if (showLocate)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: MediaQuery.paddingOf(context).bottom + 142,
-                    child: Center(
-                      child: _LocateTrackButton(
-                        folderPath: sort == SortMode.folder &&
-                                kindTab != KindFilter.favorites
-                            ? ''
-                            : null,
-                      ),
-                    ),
-                  ),
                 if (hasCurrent)
                   Positioned(
                     left: 12,
                     right: 12,
                     bottom: MediaQuery.paddingOf(context).bottom + 72,
-                    child: const MiniPlayer(),
+                    // الزرار جنب المشغّل على اليمين الفعلي (LTR) مهما كانت
+                    // لغة الواجهة، والمشغّل بيفضل باتجاه اللغة بتاعته.
+                    child: Row(
+                      // ترتيب العناصر من الشمال لليمين: المشغّل ثم الزرار.
+                      // الخاصية دي بتأثر على ترتيب الـ Row بس، مش على
+                      // اتجاه أولادها، فالمشغّل بيفضل RTL في العربي.
+                      textDirection: TextDirection.ltr,
+                      children: [
+                        const Expanded(child: MiniPlayer()),
+                        if (showLocate)
+                          _LocateTrackButton(
+                            folderPath: sort == SortMode.folder &&
+                                    kindTab != KindFilter.favorites
+                                ? ''
+                                : null,
+                          ),
+                      ],
+                    ),
                   ),
                 // البار لازق في آخر الشاشة بعرضها كله: الـ UITabBar النيتيف
                 // بيحسب مسافة الـ home indicator بنفسه زي تطبيقات iOS بالظبط.
@@ -1431,17 +1440,17 @@ class FolderPage extends ConsumerWidget {
               const _BottomFade(height: 150),
               if (hasCurrent)
                 Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: MediaQuery.paddingOf(context).bottom + 78,
-                  child: Center(child: _LocateTrackButton(folderPath: path)),
-                ),
-              if (hasCurrent)
-                Positioned(
                   left: 12,
                   right: 12,
                   bottom: MediaQuery.paddingOf(context).bottom + 8,
-                  child: const MiniPlayer(),
+                  // الزرار جنب المشغّل على اليمين الفعلي.
+                  child: Row(
+                    textDirection: TextDirection.ltr,
+                    children: [
+                      const Expanded(child: MiniPlayer()),
+                      _LocateTrackButton(folderPath: path),
+                    ],
+                  ),
                 ),
             ],
           ),
