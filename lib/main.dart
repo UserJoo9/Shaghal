@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_design/liquid_design.dart' show LiquidGlassService, LiquidGlassStyle;
 import 'package:media_kit/media_kit.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import 'services/audio_handler.dart';
 import 'services/download_manager.dart';
@@ -38,6 +39,12 @@ Future<void> main() async {
         androidNotificationChannelName: 'Shaghal',
       ),
     );
+    // أندرويد 13+: لازم إذن الإشعارات عشان يظهر مشغّل الإشعار وأزرار شاشة القفل.
+    if (Platform.isAndroid) {
+      try {
+        await Permission.notification.request();
+      } catch (_) {}
+    }
   }
 
   runApp(
@@ -68,7 +75,7 @@ ThemeData _theme(Brightness b) {
     highlightColor: dark ? Colors.white10 : Colors.black12,
     pageTransitionsTheme: const PageTransitionsTheme(builders: {
       TargetPlatform.iOS: _NoParallaxTransitions(),
-      TargetPlatform.android: _NoParallaxTransitions(),
+      TargetPlatform.android: ZoomPageTransitionsBuilder(),
     }),
   );
 }

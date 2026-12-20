@@ -169,8 +169,19 @@ class LibraryNotifier extends AsyncNotifier<List<MediaItem>> {
 }
 
 /// جذر المكتبة. iOS: Documents بتاع التطبيق (بيظهر في تطبيق «الملفات»).
+/// أندرويد: فولدر التطبيق الخارجي (Android/data/<package>/files/Shaghal) من غير أي صلاحيات.
 /// غيره (للتجربة على Windows): فولدر Shaghal جوّه Documents.
 Future<String> libraryRootPath() async {
+  if (Platform.isAndroid) {
+    Directory? ext;
+    try {
+      ext = await getExternalStorageDirectory();
+    } catch (_) {}
+    final base = ext ?? await getApplicationDocumentsDirectory();
+    final root = p.join(base.path, 'Shaghal');
+    Directory(root).createSync(recursive: true);
+    return root;
+  }
   final docs = await getApplicationDocumentsDirectory();
   if (!Platform.isIOS) {
     final root = p.join(docs.path, 'Shaghal');

@@ -2198,12 +2198,19 @@ class _SectionList extends ConsumerWidget {
         child: Padding(
           padding: const EdgeInsets.all(32),
           child: Text(
-            s.t(
-              'مفيش ملفات لسه.\nانقل ملفاتك من تطبيق «الملفات» ← على iPhone ← Shaghal '
-                  'وبعدها اضغط تحديث. الفولدرات هتتحفظ زي ما هي.',
-              'No files yet.\nMove your files from the Files app → On My iPhone → Shaghal, '
-                  'then tap Refresh. Folders are kept as they are.',
-            ),
+            Platform.isAndroid
+                ? s.t(
+                    'مفيش ملفات لسه.\nاضغط ⋯ ← استيراد ملفات أو استيراد فولدر، '
+                        'والفولدرات هتتحفظ زي ما هي.',
+                    'No files yet.\nTap ⋯ → Import files or Import folder. '
+                        'Folders are kept as they are.',
+                  )
+                : s.t(
+                    'مفيش ملفات لسه.\nانقل ملفاتك من تطبيق «الملفات» ← على iPhone ← Shaghal '
+                        'وبعدها اضغط تحديث. الفولدرات هتتحفظ زي ما هي.',
+                    'No files yet.\nMove your files from the Files app → On My iPhone → Shaghal, '
+                        'then tap Refresh. Folders are kept as they are.',
+                  ),
             textAlign: TextAlign.center,
             style: TextStyle(height: 1.7, color: context.fg70),
           ),
