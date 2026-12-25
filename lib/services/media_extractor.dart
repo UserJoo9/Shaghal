@@ -24,6 +24,10 @@ class MediaExtractor {
 
   final Dio _dio;
 
+  String? _ytVisitorData;
+  DateTime? _ytVisitorAt;
+  static const Duration _ytVisitorTtl = Duration(minutes: 10);
+
   static String? extractYouTubeId(String raw) {
     final uri = Uri.tryParse(raw.trim());
     if (uri == null) return null;
@@ -92,23 +96,394 @@ class MediaExtractor {
     return _tryWebPageHtml(uri, headers);
   }
 
-  Future<ExtractedMedia> _extractYouTube(String videoId, String sourceUrl) async {
+  /// يوتيوب بيرفض بعض الطلبات (403) لما تبقى كتير بسرعة، أو لما يبقى الـ client
+  /// المستخدم مش مسموح. فبنجرب كذا client بالترتيب لحد ما واحد ينجح.
+  static final List<List<YoutubeApiClient>?> _ytClientSets = [
+    null,
+    [YoutubeApiClient.ios],
+    [YoutubeApiClient.tv],
+  ];
+
+  /// لو يوتيوب علّق الطلب من غير رد، منستناش أكتر من كده.
+  static const Duration _ytAttemptTimeout = Duration(seconds: 30);
+
+  /// طلبات يوتيوب لازم يكون الـ User-Agent بتاع الـ client نفسه،
+  /// وإلا رابط التحميل بيرجع 403.
+  static const String ytClientUserAgent =
+      'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip';
+
+  /// عميل visionOS هو الوحيد حالياً اللي بيرجع روابط HTTPS كاملة من غير
+  /// حد 2.5 ميجا أو PO Token. لازم معاه visitorData و headers بتوعه.
+  static const String _ytVisionOsUserAgent =
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) '
+      'AppleWebKit/605.1.15 (KHTML, like Gecko) '
+      'Version/26.0 Safari/605.1.15';
+
+  static const Map<String, dynamic> _ytVisionOsClient = {
+    'clientName': 'VISIONOS',
+    'clientVersion': '1.02',
+    'deviceMake': 'Apple',
+    'deviceModel': 'RealityDevice17,1',
+    'userAgent': _ytVisionOsUserAgent,
+    'osName': 'visionOS',
+    'osVersion': '26.5.23O471',
+    'hl': 'en',
+    'timeZone': 'UTC',
+    'utcOffsetMinutes': 0,
+  };
+
+  static const Map<String, dynamic> _ytAndroidSdkless = {
+    'clientName': 'ANDROID',
+    'clientVersion': '20.10.38',
+    'userAgent': ytClientUserAgent,
+    'hl': 'en',
+    'timeZone': 'UTC',
+    'utcOffsetMinutes': 0,
+    'osName': 'Android',
+    'osVersion': '11',
+  };
+
+  static const String _ytIosUserAgent =
+      'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)';
+
+  static const Map<String, dynamic> _ytIosClient = {
+    'clientName': 'IOS',
+    'clientVersion': '20.10.4',
+    'deviceMake': 'Apple',
+    'deviceModel': 'iPhone16,2',
+    'userAgent': _ytIosUserAgent,
+    'hl': 'en',
+    'platform': 'MOBILE',
+    'osName': 'IOS',
+    'osVersion': '18.1.0.22B83',
+    'timeZone': 'UTC',
+    'gl': 'US',
+    'utcOffsetMinutes': 0,
+  };
+
+  /// بنجيب الجودات من InnerTube API مباشرة. مكتبة youtube_explode بقت ترجع
+  /// روابط فاضية أو بترفض بـ 403 مع فيديوهات كتير، فالطريق ده أوثق.
+  Future<ExtractedMedia> _extractYouTube(
+    String videoId,
+    String sourceUrl,
+  ) async {
+    Object? lastError;
+    // VISIONOS الأول لأنه الوحيد اللي رابط التحميل بتاعه مش محدود بـ 2.5MB.
+    try {
+      return await _extractYouTubeVisionOs(videoId, sourceUrl);
+    } catch (e) {
+      lastError = e;
+    }
+    for (final client in const [
+      (_ytAndroidSdkless, ytClientUserAgent),
+      (_ytIosClient, _ytIosUserAgent),
+    ]) {
+      try {
+        return await _extractYouTubeInnerTube(
+          videoId,
+          sourceUrl,
+          client: client.$1,
+          userAgent: client.$2,
+        );
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    // لو الطريق الجديد فشل، بنجرب المكتبة كخطة بديلة
+    try {
+      return await _extractYouTubeFromLibrary(videoId, sourceUrl);
+    } catch (_) {
+      throw lastError ??
+          Exception('YouTube: could not extract this video');
+    }
+  }
+
+  Future<String> _ytGetVisitorData(
+    String videoId, {
+    bool forceRefresh = false,
+  }) async {
+    final cachedAt = _ytVisitorAt;
+    if (!forceRefresh &&
+        _ytVisitorData != null &&
+        cachedAt != null &&
+        DateTime.now().difference(cachedAt) < _ytVisitorTtl) {
+      return _ytVisitorData!;
+    }
+    final res = await _dio.get<String>(
+      'https://www.youtube.com/watch?v=$videoId&hl=en',
+      options: Options(
+        headers: const {
+          'User-Agent': _ytVisionOsUserAgent,
+          'Accept':
+              'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+        responseType: ResponseType.plain,
+        validateStatus: (_) => true,
+      ),
+    );
+    final html = res.data ?? '';
+    final visitor = _parseYtVisitorData(html);
+    if (visitor == null) {
+      throw Exception('YouTube: could not get visitor data (${res.statusCode})');
+    }
+    _ytVisitorData = visitor;
+    _ytVisitorAt = DateTime.now();
+    return visitor;
+  }
+
+  static String? _parseYtVisitorData(String html) {
+    final patterns = <RegExp>[
+      RegExp(r'"visitorData"\s*:\s*"([^"]+)"'),
+      RegExp(r'"VISITOR_DATA"\s*:\s*"([^"]+)"'),
+      RegExp(r'\\"visitorData\\"\s*:\s*\\"([^"\\]+)\\"'),
+    ];
+    for (final re in patterns) {
+      final m = re.firstMatch(html);
+      if (m == null) continue;
+      var value = m.group(1)!;
+      try {
+        value = Uri.decodeComponent(value);
+      } catch (_) {}
+      if (value.isNotEmpty) return value;
+    }
+    return null;
+  }
+
+  Future<ExtractedMedia> _extractYouTubeVisionOs(
+    String videoId,
+    String sourceUrl,
+  ) async {
+    Object? lastError;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final visitor =
+            await _ytGetVisitorData(videoId, forceRefresh: attempt > 0);
+        return await _extractYouTubeInnerTube(
+          videoId,
+          sourceUrl,
+          client: _ytVisionOsClient,
+          userAgent: _ytVisionOsUserAgent,
+          visitorData: visitor,
+          extraHeaders: const {
+            'Origin': 'https://www.youtube.com',
+            'X-YouTube-Client-Name': '101',
+            'X-YouTube-Client-Version': '1.02',
+          },
+          includePlaybackContext: true,
+        );
+      } catch (e) {
+        lastError = e;
+        _ytVisitorData = null;
+        _ytVisitorAt = null;
+        if (attempt == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 800));
+        }
+      }
+    }
+    throw lastError ?? Exception('YouTube: VISIONOS extraction failed');
+  }
+
+  Future<ExtractedMedia> _extractYouTubeInnerTube(
+    String videoId,
+    String sourceUrl, {
+    required Map<String, dynamic> client,
+    required String userAgent,
+    String? visitorData,
+    Map<String, String> extraHeaders = const {},
+    bool includePlaybackContext = false,
+  }) async {
+    final clientContext = <String, dynamic>{
+      ...client,
+      if (visitorData != null) 'visitorData': visitorData,
+    };
+    final res = await _dio.post<dynamic>(
+      'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+      data: jsonEncode({
+        'context': {'client': clientContext},
+        'videoId': videoId,
+        'contentCheckOk': true,
+        'racyCheckOk': true,
+        if (includePlaybackContext)
+          'playbackContext': {
+            'contentPlaybackContext': {
+              'html5Preference': 'HTML5_PREF_WANTS',
+            },
+          },
+      }),
+      options: Options(
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': userAgent,
+          if (visitorData != null) 'X-Goog-Visitor-Id': visitorData,
+          ...extraHeaders,
+        },
+        responseType: ResponseType.plain,
+        validateStatus: (_) => true,
+      ),
+    );
+    if ((res.statusCode ?? 0) != 200) {
+      throw Exception('YouTube player HTTP ${res.statusCode}');
+    }
+    final raw = res.data is String ? res.data as String : '';
+    final data = jsonDecode(raw) as Map<String, dynamic>;
+
+    final playability = data['playabilityStatus'] as Map<String, dynamic>?;
+    final status = playability?['status'] as String?;
+    if (status != 'OK') {
+      throw Exception(
+        'YouTube: ${playability?['reason'] ?? status ?? 'unknown error'}',
+      );
+    }
+
+    final details = data['videoDetails'] as Map<String, dynamic>? ?? const {};
+    final streaming =
+        data['streamingData'] as Map<String, dynamic>? ?? const {};
+
+    final allFormats = <_YtFormat>[];
+    for (final key in const ['formats', 'adaptiveFormats']) {
+      final list = streaming[key] as List?;
+      if (list == null) continue;
+      for (final item in list) {
+        if (item is! Map<String, dynamic>) continue;
+        final f = _YtFormat.fromJson(item);
+        if (f != null) allFormats.add(f);
+      }
+    }
+    if (allFormats.isEmpty) {
+      throw Exception('YouTube: no playable formats');
+    }
+
+    final headers = {'User-Agent': userAgent};
+    final muxed = allFormats.where((f) => f.isVideo && f.hasAudio).toList();
+    final videoOnly = allFormats.where((f) => f.isVideo && !f.hasAudio).toList();
+    final audioOnly = allFormats.where((f) => f.isAudio && !f.isVideo).toList()
+      ..sort((a, b) => b.bitrate.compareTo(a.bitrate));
+
+    final bestM4a =
+        audioOnly.where((a) => a.ext == 'm4a').firstOrNull;
+    final bestAnyAudio = audioOnly.firstOrNull;
+    // نختار أحسن صيغة لكل دقة/فريمات
+    final bestByRes = <String, _YtFormat>{};
+    for (final f in [...muxed, ...videoOnly]) {
+      final key = '${f.height}_${f.fps >= 50 ? f.fps : 0}';
+      final existing = bestByRes[key];
+      if (existing == null ||
+          f.score > existing.score ||
+          (f.score == existing.score && f.bitrate > existing.bitrate)) {
+        bestByRes[key] = f;
+      }
+    }
+    final sortedVideo = bestByRes.values.toList()
+      ..sort((a, b) {
+        final h = b.height.compareTo(a.height);
+        if (h != 0) return h;
+        final fr = b.fps.compareTo(a.fps);
+        if (fr != 0) return fr;
+        return b.bitrate.compareTo(a.bitrate);
+      });
+
+    final options = <MediaFormatOption>[];
+    for (final v in sortedVideo) {
+      final audioPair = v.hasAudio
+          ? null
+          : (v.ext == 'mp4' ? (bestM4a ?? bestAnyAudio) : bestAnyAudio);
+      options.add(MediaFormatOption(
+        id: 'yt_v_${v.itag}',
+        label: v.qualityLabel.isEmpty ? '${v.height}p' : v.qualityLabel,
+        isVideo: true,
+        ext: v.ext,
+        codecLabel: '${v.ext.toUpperCase()} · ${v.codecLabel}'
+            '${audioPair == null ? '' : ' + Audio'}',
+        height: v.height,
+        fps: v.fps,
+        bitrateBps: v.bitrate,
+        sizeBytes: (v.contentLength ?? 0) + (audioPair?.contentLength ?? 0),
+        url: v.url,
+        audioPairUrl: audioPair?.url,
+        audioPairExt: audioPair?.ext,
+        headers: headers,
+      ));
+    }
+
+    final seenAudio = <String>{};
+    for (final a in audioOnly) {
+      final kbps = (a.bitrate / 1000).round();
+      final dedup = '${a.ext}|${(kbps / 8).round()}';
+      if (!seenAudio.add(dedup)) continue;
+      options.add(MediaFormatOption(
+        id: 'yt_a_${a.itag}',
+        label: '$kbps kbps',
+        isVideo: false,
+        ext: a.ext,
+        codecLabel: a.codecLabel,
+        bitrateBps: a.bitrate,
+        sizeBytes: a.contentLength,
+        url: a.url,
+        headers: headers,
+      ));
+    }
+
+    final thumbs = ((details['thumbnail'] as Map<String, dynamic>?)
+            ?['thumbnails'] as List?)
+        ?.whereType<Map<String, dynamic>>()
+        .toList();
+    final thumbUrl = thumbs == null || thumbs.isEmpty
+        ? 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg'
+        : thumbs.last['url'] as String?;
+
+    return ExtractedMedia(
+      title: (details['title'] as String?)?.trim().isNotEmpty == true
+          ? details['title'] as String
+          : videoId,
+      sourceUrl: sourceUrl,
+      thumbnailUrl: thumbUrl,
+      author: details['author'] as String?,
+      options: options,
+    );
+  }
+
+  Future<ExtractedMedia> _extractYouTubeFromLibrary(
+    String videoId,
+    String sourceUrl,
+  ) async {
+    Object? lastError;
+    StackTrace? lastStack;
+    for (var attempt = 0; attempt < _ytClientSets.length; attempt++) {
+      try {
+        return await _extractYouTubeWith(
+          videoId,
+          sourceUrl,
+          _ytClientSets[attempt],
+        ).timeout(_ytAttemptTimeout);
+      } catch (e, st) {
+        lastError = e;
+        lastStack = st;
+        // انتظار قصير متزايد قبل ما نجرب client تاني
+        if (attempt < _ytClientSets.length - 1) {
+          await Future<void>.delayed(
+            Duration(milliseconds: 600 + attempt * 1200),
+          );
+        }
+      }
+    }
+    Error.throwWithStackTrace(lastError!, lastStack!);
+  }
+
+  Future<ExtractedMedia> _extractYouTubeWith(
+    String videoId,
+    String sourceUrl,
+    List<YoutubeApiClient>? ytClients,
+  ) async {
     final yt = YoutubeExplode();
     try {
       final video = await yt.videos.get(videoId);
-      StreamManifest manifest;
-      try {
-        manifest = await yt.videos.streams.getManifest(videoId);
-      } catch (_) {
-        manifest = await yt.videos.streams.getManifest(
-          videoId,
-          ytClients: [
-            YoutubeApiClient.androidVr,
-            YoutubeApiClient.ios,
-            YoutubeApiClient.mweb,
-          ],
-        );
-      }
+      final manifest = ytClients == null
+          ? await yt.videos.streams.getManifest(videoId)
+          : await yt.videos.streams.getManifest(
+              videoId,
+              ytClients: ytClients,
+            );
 
       final audioStreams = manifest.audioOnly.toList()
         ..sort((a, b) => b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond));
@@ -652,5 +1027,109 @@ class MediaExtractor {
   int _heightFromHint(String? hint) {
     if (hint == null) return 0;
     return int.tryParse(hint.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+  }
+}
+
+/// صيغة تشغيل واحدة جاية من InnerTube API.
+class _YtFormat {
+  _YtFormat({
+    required this.url,
+    required this.itag,
+    required this.bitrate,
+    required this.contentLength,
+    required this.height,
+    required this.fps,
+    required this.qualityLabel,
+    required this.isVideo,
+    required this.isAudio,
+    required this.hasAudio,
+    required this.ext,
+    required this.codecLabel,
+    required this.score,
+  });
+
+  final String url;
+  final String itag;
+  final int bitrate;
+  final int? contentLength;
+  final int height;
+  final int fps;
+  final String qualityLabel;
+  final bool isVideo;
+  final bool isAudio;
+  final bool hasAudio;
+  final String ext;
+  final String codecLabel;
+  final int score;
+
+  static _YtFormat? fromJson(Map<String, dynamic> json) {
+    final url = json['url'] as String? ?? '';
+    if (url.isEmpty) return null;
+    final mime = (json['mimeType'] as String? ?? '').toLowerCase();
+    final isVideo = mime.startsWith('video/');
+    final isAudio = mime.startsWith('audio/');
+    if (!isVideo && !isAudio) return null;
+
+    final container = mime.split('/').last.split(';').first.trim();
+    final codecs =
+        RegExp(r'codecs="([^"]+)"').firstMatch(mime)?.group(1) ?? '';
+    final mainCodec = codecs.split(',').first.trim();
+    final isOpus = mainCodec.contains('opus');
+
+    final ext = isVideo
+        ? (container == 'mp4' ? 'mp4' : 'webm')
+        : (container == 'mp4' ? 'm4a' : (isOpus ? 'opus' : 'webm'));
+
+    final lengthRaw = json['contentLength'];
+    final contentLength = lengthRaw is num
+        ? lengthRaw.toInt()
+        : int.tryParse(lengthRaw?.toString() ?? '');
+
+    final height = (json['height'] as num?)?.toInt() ?? 0;
+    final fps = (json['fps'] as num?)?.toInt() ?? 0;
+    final bitrate = (json['bitrate'] as num?)?.toInt() ?? 0;
+    final qualityLabel = json['qualityLabel'] as String? ?? '';
+    final hasAudio = isVideo &&
+        (json['audioQuality'] != null || json['audioSampleRate'] != null);
+
+    final codecLabel = isAudio
+        ? (isOpus
+            ? 'OPUS'
+            : (mainCodec.startsWith('mp4a') ? 'AAC' : container.toUpperCase()))
+        : _videoCodecLabel(mainCodec);
+
+    final score = isVideo
+        ? (container == 'mp4'
+            ? (mainCodec.startsWith('avc')
+                ? 4
+                : (mainCodec.startsWith('hev') || mainCodec.startsWith('hvc')
+                    ? 3
+                    : 2))
+            : 1)
+        : 0;
+
+    return _YtFormat(
+      url: url,
+      itag: json['itag']?.toString() ?? '',
+      bitrate: bitrate,
+      contentLength: contentLength,
+      height: height,
+      fps: fps,
+      qualityLabel: qualityLabel,
+      isVideo: isVideo,
+      isAudio: isAudio,
+      hasAudio: hasAudio,
+      ext: ext,
+      codecLabel: codecLabel,
+      score: score,
+    );
+  }
+
+  static String _videoCodecLabel(String codec) {
+    if (codec.startsWith('avc')) return 'H.264';
+    if (codec.startsWith('hev') || codec.startsWith('hvc')) return 'HEVC';
+    if (codec.startsWith('av01')) return 'AV1';
+    if (codec.startsWith('vp9') || codec.startsWith('vp09')) return 'VP9';
+    return codec.split('.').first.toUpperCase();
   }
 }

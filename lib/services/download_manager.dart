@@ -28,6 +28,13 @@ final pendingSharesProvider =
 class PendingSharesNotifier extends Notifier<List<PendingShareItem>> {
   final _extractor = MediaExtractor();
   final Set<String> _running = {};
+
+  /// يوتيوب بيرد بـ 429 لو طلبنا تحليل روابط كتير في نفس اللحظة،
+  /// فبنحلل عدد محدود بس في نفس الوقت والباقي يستنى في الطابور.
+  static const int _maxParallelAnalysis = 2;
+  static const int _maxAnalysisAttempts = 4;
+  final List<(String, String)> _analysisQueue = [];
+  int _activeAnalysis = 0;
   bool _loaded = false;
 
   @override
@@ -81,7 +88,7 @@ class PendingSharesNotifier extends Notifier<List<PendingShareItem>> {
     state = [...state, ...added];
     unawaited(_persist());
     for (final item in added) {
-      unawaited(_analyze(item.id, item.url));
+      _enqueueAnalysis(item.id, item.url);
     }
   }
 
@@ -94,7 +101,40 @@ class PendingSharesNotifier extends Notifier<List<PendingShareItem>> {
       status: PendingShareStatus.analyzing,
       addedAt: x.addedAt,
     ));
-    unawaited(_analyze(id, item.url));
+    _enqueueAnalysis(id, item.url);
+  }
+
+  void _enqueueAnalysis(String id, String url) {
+    _analysisQueue.add((id, url));
+    _pumpAnalysis();
+  }
+
+  void _pumpAnalysis() {
+    while (_activeAnalysis < _maxParallelAnalysis && _analysisQueue.isNotEmpty) {
+      final (id, url) = _analysisQueue.removeAt(0);
+      // ممكن يكون اتحذف أو اتحل قبل ما يجي دوره
+      if (!state.any((i) => i.id == id)) continue;
+      if (_running.contains(id)) continue;
+      _activeAnalysis++;
+      unawaited(
+        _analyze(id, url).whenComplete(() {
+          _activeAnalysis--;
+          _pumpAnalysis();
+        }),
+      );
+    }
+  }
+
+  /// أخطاء مستمرة مش هتتحل بإعادة المحاولة (فيديو متحذف أو خاص أو محظور).
+  static bool _isPermanentFailure(Object e) {
+    final msg = e.toString().toLowerCase();
+    return msg.contains('unavailable') ||
+        msg.contains('private') ||
+        msg.contains('removed') ||
+        msg.contains('does not exist') ||
+        msg.contains('age-restricted') ||
+        msg.contains('age restricted') ||
+        msg.contains('members-only');
   }
 
   void remove(String id) {
@@ -119,22 +159,37 @@ class PendingSharesNotifier extends Notifier<List<PendingShareItem>> {
     _running.add(id);
     try {
       final api = ref.read(customApiUrlProvider);
-      final media = await _extractor.extract(url, customApiBase: api);
-      if (!state.any((i) => i.id == id)) return;
-      _update(
-        id,
-        (x) => x.copyWith(
-          status: PendingShareStatus.ready,
-          media: media,
-        ),
-      );
-    } catch (e) {
+      Object? lastError;
+      for (var attempt = 1; attempt <= _maxAnalysisAttempts; attempt++) {
+        try {
+          final media = await _extractor
+              .extract(url, customApiBase: api)
+              .timeout(const Duration(seconds: 120));
+          if (!state.any((i) => i.id == id)) return;
+          _update(
+            id,
+            (x) => x.copyWith(
+              status: PendingShareStatus.ready,
+              media: media,
+            ),
+          );
+          return;
+        } catch (e) {
+          lastError = e;
+          final canRetry =
+              attempt < _maxAnalysisAttempts && !_isPermanentFailure(e);
+          if (!canRetry) break;
+          // انتظار متزايد قبل إعادة المحاولة عشان نعدّي حد المعدل
+          await Future<void>.delayed(Duration(seconds: 2 * attempt + 1));
+          if (!state.any((i) => i.id == id)) return;
+        }
+      }
       if (!state.any((i) => i.id == id)) return;
       _update(
         id,
         (x) => x.copyWith(
           status: PendingShareStatus.failed,
-          errorMessage: e.toString(),
+          errorMessage: lastError?.toString(),
         ),
       );
     } finally {
@@ -150,6 +205,14 @@ final downloadsProvider =
 
 class DownloadManagerNotifier extends Notifier<List<DownloadTask>> {
   final Map<String, CancelToken> _tokens = {};
+
+  /// نفس السبب: تحميل روابط يوتيوب كتير في نفس الوقت بيخلّي السيرفر يرد بأخطاء،
+  /// فبنشغّل عدد محدود والباقي يستنى في الطابور.
+  static const int _maxParallelDownloads = 3;
+  final List<String> _waiting = [];
+  int _activeDownloads = 0;
+  final MediaExtractor _extractor = MediaExtractor();
+
   final Dio _dio = Dio(BaseOptions(
     connectTimeout: const Duration(seconds: 20),
     receiveTimeout: const Duration(minutes: 5),
@@ -188,8 +251,24 @@ class DownloadManagerNotifier extends Notifier<List<DownloadTask>> {
       totalBytes: option.sizeBytes,
     );
     state = [task, ...state];
-    unawaited(_runTask(task));
+    _waiting.add(task.id);
+    _pumpDownloads();
     return id;
+  }
+
+  void _pumpDownloads() {
+    while (_activeDownloads < _maxParallelDownloads && _waiting.isNotEmpty) {
+      final id = _waiting.removeAt(0);
+      final task = state.where((t) => t.id == id).firstOrNull;
+      if (task == null || task.status != DownloadTaskStatus.queued) continue;
+      _activeDownloads++;
+      unawaited(
+        _runTask(task).whenComplete(() {
+          _activeDownloads--;
+          _pumpDownloads();
+        }),
+      );
+    }
   }
 
   void cancel(String id) {
@@ -203,10 +282,23 @@ class DownloadManagerNotifier extends Notifier<List<DownloadTask>> {
     state = state.where((t) => t.id != id).toList();
   }
 
+  /// آخر وقت اتحدّثت فيه واجهة كل مهمة (لمنع rebuilds كتير وقت التحميل)
+  final Map<String, int> _lastUiMs = {};
+  static const int _uiIntervalMs = 250;
+
   void _update(String id, DownloadTask Function(DownloadTask) fn) {
+    final current = state.where((t) => t.id == id).firstOrNull;
+    if (current == null) return;
+    final next = fn(current);
+    // تحديثات النسبة بس بنبعتها مش أكتر من ٤ مرات في الثانية
+    if (next.status == current.status) {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (now - (_lastUiMs[id] ?? 0) < _uiIntervalMs) return;
+      _lastUiMs[id] = now;
+    }
     state = [
       for (final t in state)
-        if (t.id == id) fn(t) else t,
+        if (t.id == id) next else t,
     ];
   }
 
@@ -458,7 +550,7 @@ class DownloadManagerNotifier extends Notifier<List<DownloadTask>> {
         ? 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)'
         : 'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip';
 
-    const chunkSize = 512 * 1024;
+    const chunkSize = 64 * 1024;
     var received = 0;
 
     try {
@@ -846,14 +938,67 @@ class DownloadManagerNotifier extends Notifier<List<DownloadTask>> {
     final url = opt.url;
     if (url == null) throw Exception('Missing download URL');
 
+    Future<String?> freshVideoUrl() =>
+        _freshYtUrl(task, opt.id, audio: false);
+    Future<String?> freshAudioUrl() =>
+        _freshYtUrl(task, opt.id, audio: true);
+
+    // فيديو وصوت في رابطين منفصلين: نحمّل الاتنين وندمجهم
+    final audioUrl = opt.audioPairUrl;
+    if (audioUrl != null) {
+      final vTmp = p.join(workDir, 'video.${opt.ext}');
+      final aExt = opt.audioPairExt ?? 'm4a';
+      final aTmp = p.join(workDir, 'audio.$aExt');
+      await _downloadUrlRanged(
+        url,
+        vTmp,
+        opt.headers,
+        token,
+        (rec, tot) => _update(
+          task.id,
+          (t) => t.copyWith(
+            receivedBytes: rec,
+            totalBytes: opt.sizeBytes,
+            progress: tot > 0 ? (rec / tot * 0.9).clamp(0.0, 0.9) : 0,
+          ),
+        ),
+        freshUrl: freshVideoUrl,
+      );
+      await _downloadUrlRanged(
+        audioUrl,
+        aTmp,
+        opt.headers,
+        token,
+        (rec, tot) => _update(
+          task.id,
+          (t) => t.copyWith(
+            progress:
+                tot > 0 ? (0.9 + rec / tot * 0.05).clamp(0.9, 0.95) : 0.9,
+          ),
+        ),
+        freshUrl: freshAudioUrl,
+      );
+      _update(
+        task.id,
+        (t) => t.copyWith(
+          status: DownloadTaskStatus.processing,
+          progress: 0.97,
+          statusDetail: 'muxing',
+        ),
+      );
+      final out = _uniquePath(destDir, safeName, opt.ext);
+      await _muxTracks(vTmp, aTmp, out);
+      return out;
+    }
+
     if (opt.needsAudioExtract) {
       final tmpVid = p.join(workDir, 'source.mp4');
-      await _dio.download(
+      await _downloadUrlRanged(
         url,
         tmpVid,
-        cancelToken: token,
-        options: Options(headers: opt.headers),
-        onReceiveProgress: (rec, tot) => _update(
+        opt.headers,
+        token,
+        (rec, tot) => _update(
           task.id,
           (t) => t.copyWith(
             receivedBytes: rec,
@@ -861,6 +1006,7 @@ class DownloadManagerNotifier extends Notifier<List<DownloadTask>> {
             progress: tot > 0 ? (rec / tot * 0.9).clamp(0.0, 0.9) : 0,
           ),
         ),
+        freshUrl: freshVideoUrl,
       );
       _update(
         task.id,
@@ -876,12 +1022,12 @@ class DownloadManagerNotifier extends Notifier<List<DownloadTask>> {
     }
 
     final out = _uniquePath(destDir, safeName, opt.ext);
-    await _dio.download(
+    await _downloadUrlRanged(
       url,
       out,
-      cancelToken: token,
-      options: Options(headers: opt.headers),
-      onReceiveProgress: (rec, tot) => _update(
+      opt.headers,
+      token,
+      (rec, tot) => _update(
         task.id,
         (t) => t.copyWith(
           receivedBytes: rec,
@@ -889,8 +1035,132 @@ class DownloadManagerNotifier extends Notifier<List<DownloadTask>> {
           progress: tot > 0 ? (rec / tot).clamp(0.0, 1.0) : 0,
         ),
       ),
+      freshUrl: freshVideoUrl,
     );
     return out;
+  }
+
+  /// يوتيوب بيسمح بحجم محدود لكل رابط، فبنجيب رابط جديد لنفس الصيغة.
+  Future<String?> _freshYtUrl(
+    DownloadTask task,
+    String optionId, {
+    required bool audio,
+  }) async {
+    try {
+      final media = await _extractor.extract(task.sourceUrl);
+      final match = media.options.where((o) => o.id == optionId).firstOrNull;
+      if (match == null) return null;
+      return audio ? match.audioPairUrl : match.url;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// روابط googlevideo بترفض الطلب من غير Range header أو بترجع 403
+  /// أحياناً من نسخة CDN معينة. فبنطلب أجزاء 2MB محددة، ولو حصل 403
+  /// بنجيب رابط جديد ونكمل من نفس المكان.
+  Future<void> _downloadUrlRanged(
+    String url,
+    String outputPath,
+    Map<String, String> headers,
+    CancelToken token,
+    void Function(int received, int total) onProgress, {
+    Future<String?> Function()? freshUrl,
+  }) async {
+    const chunkSize = 2 * 1024 * 1024;
+    const maxRefreshes = 12;
+    final file = File(outputPath);
+    await file.parent.create(recursive: true);
+    final sink = file.openWrite();
+    var received = 0;
+    var total = 0;
+    var done = false;
+    var refreshes = 0;
+
+    try {
+      while (!done) {
+        if (token.isCancelled) {
+          throw DioException.requestCancelled(
+            requestOptions: RequestOptions(path: url),
+            reason: 'Cancelled',
+          );
+        }
+        var end = received + chunkSize - 1;
+        if (total > 0 && end >= total) end = total - 1;
+        final res = await _dio.get<ResponseBody>(
+          url,
+          cancelToken: token,
+          options: Options(
+            headers: {...headers, 'Range': 'bytes=$received-$end'},
+            responseType: ResponseType.stream,
+            validateStatus: (_) => true,
+          ),
+        );
+        var code = res.statusCode ?? 0;
+        if (code == 403 && freshUrl != null && refreshes < maxRefreshes) {
+          refreshes++;
+          final body = res.data;
+          if (body != null) {
+            try {
+              await body.stream.drain<void>();
+            } catch (_) {}
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 350));
+          try {
+            final next = await freshUrl();
+            if (next != null && next.isNotEmpty) {
+              url = next;
+              continue;
+            }
+          } catch (_) {}
+        }
+        if (code != 200 && code != 206) {
+          throw _YtHttpException(code);
+        }
+        final body = res.data;
+        if (body == null) throw Exception('Empty response body');
+
+        final contentRange = res.headers.value('content-range');
+        if (contentRange != null && contentRange.contains('/')) {
+          final parsed = int.tryParse(contentRange.split('/').last.trim());
+          if (parsed != null && parsed > 0) total = parsed;
+        }
+        final wholeFile = code == 200;
+        if (wholeFile && received > 0) {
+          throw Exception('YouTube server ignored Range header');
+        }
+
+        final requested = end - received + 1;
+        var chunkReceived = 0;
+        await for (final chunk in body.stream) {
+          if (token.isCancelled) {
+            throw DioException.requestCancelled(
+              requestOptions: RequestOptions(path: url),
+              reason: 'Cancelled',
+            );
+          }
+          sink.add(chunk);
+          received += chunk.length;
+          chunkReceived += chunk.length;
+          onProgress(received, total > 0 ? total : received);
+        }
+
+        if (wholeFile) {
+          done = true;
+        } else if (total > 0) {
+          done = received >= total;
+        } else {
+          // لو السيرفر مش راجع Content-Range، نعتبر الجزء الأخير هو اللي أقصر من المطلوب.
+          done = chunkReceived < requested;
+        }
+      }
+      await sink.flush();
+    } catch (_) {
+      await sink.close();
+      if (await file.exists()) await file.delete();
+      rethrow;
+    }
+    await sink.close();
   }
 
   String _sanitizeFileName(String raw) {

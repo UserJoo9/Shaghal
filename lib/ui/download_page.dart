@@ -338,7 +338,10 @@ class _LinkAndQueueView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(stringsProvider);
-    final tasks = ref.watch(downloadsProvider);
+    // بنتابع الـ ids بس، عشان شاشة الكيو ما تتبنيش كلها مع كل تحديث تقدّم
+    final taskIds = ref.watch(
+      downloadsProvider.select((list) => list.map((t) => t.id).join('|')),
+    );
     final pendingShares = ref.watch(pendingSharesProvider);
     final readyCount = pendingShares
         .where((i) =>
@@ -516,7 +519,7 @@ class _LinkAndQueueView extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 8),
-        if (tasks.isEmpty)
+        if (taskIds.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 34, horizontal: 20),
             child: Text(
@@ -529,8 +532,8 @@ class _LinkAndQueueView extends ConsumerWidget {
             ),
           )
         else
-          for (final t in tasks) ...[
-            _DownloadTaskTile(task: t),
+          for (final id in taskIds.split('|')) ...[
+            _DownloadTaskTile(taskId: id),
             const SizedBox(height: 10),
           ],
       ],
@@ -559,7 +562,32 @@ class _PendingShareTile extends ConsumerWidget {
       padding: const EdgeInsets.all(12),
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
-        onTap: item.status == PendingShareStatus.ready ? onConfigure : null,
+        onTap: switch (item.status) {
+          PendingShareStatus.ready => onConfigure,
+          // الضغط على عنصر فاشل بيعرض سبب الفشل الحقيقي
+          PendingShareStatus.failed => () {
+              final msg = (item.errorMessage ?? '').trim();
+              showDialog<void>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: Text(s.t('سبب فشل التحليل', 'Why analysis failed')),
+                  content: SingleChildScrollView(
+                    child: SelectableText(
+                      msg.isEmpty ? s.t('مفيش تفاصيل.', 'No details.') : msg,
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.of(ctx).pop(),
+                      child: const Text('OK'),
+                    ),
+                  ],
+                ),
+              );
+            },
+          _ => null,
+        },
         child: Row(
           children: [
             ClipRRect(
@@ -616,8 +644,18 @@ class _PendingShareTile extends ConsumerWidget {
                               '${m!.videoOptions.length} فيديو · ${m.audioOptions.length} صوت — اضغط للاختيار',
                               '${m.videoOptions.length} video · ${m.audioOptions.length} audio — tap to pick',
                             ),
-                      PendingShareStatus.failed =>
-                        s.t('تعذّر التحليل — اضغط إعادة', 'Failed — tap retry'),
+                      PendingShareStatus.failed => () {
+                          final err = (item.errorMessage ?? '').trim();
+                          if (err.isEmpty) {
+                            return s.t(
+                              'تعذّر التحليل — اضغط إعادة',
+                              'Failed — tap retry',
+                            );
+                          }
+                          return err.length > 90
+                              ? '${err.substring(0, 90)}…'
+                              : err;
+                        }(),
                     },
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -659,13 +697,20 @@ class _PendingShareTile extends ConsumerWidget {
 }
 
 class _DownloadTaskTile extends ConsumerWidget {
-  const _DownloadTaskTile({required this.task});
-  final DownloadTask task;
+  const _DownloadTaskTile({required this.taskId});
+  final String taskId;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(stringsProvider);
     final mgr = ref.read(downloadsProvider.notifier);
+    // كل عنصر بيعيد بناء نفسه لوحده لما هو بس يتغير
+    final task = ref.watch(
+      downloadsProvider.select(
+        (list) => list.where((t) => t.id == taskId).firstOrNull,
+      ),
+    );
+    if (task == null) return const SizedBox.shrink();
 
     final statusText = switch (task.status) {
       DownloadTaskStatus.queued => s.t('في الانتظار', 'Queued'),
