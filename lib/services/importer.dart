@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
+import 'package:permission_handler/permission_handler.dart';
 
 import '../core/media_formats.dart';
 
@@ -9,6 +10,14 @@ class ImportResult {
   const ImportResult(this.copied, this.skipped);
   final int copied;
   final int skipped;
+}
+
+/// أندرويد: قراءة ملفات فولدر خارجي محتاجة صلاحية الصوت/الفيديو (13+) أو التخزين (12-).
+Future<void> _ensureAndroidMediaAccess() async {
+  if (!Platform.isAndroid) return;
+  try {
+    await [Permission.audio, Permission.videos, Permission.storage].request();
+  } catch (_) {}
 }
 
 Future<bool> _copy(File src, String dest) async {
@@ -48,6 +57,7 @@ Future<ImportResult> importFiles(String destRoot) async {
 
 /// يختار المستخدم فولدر كامل، وتتنسخ ملفات الميديا اللي فيه بنفس هيكل الفولدرات.
 Future<ImportResult> importFolder(String destRoot) async {
+  await _ensureAndroidMediaAccess();
   final dir = await FilePicker.platform.getDirectoryPath();
   if (dir == null) return const ImportResult(0, 0);
 

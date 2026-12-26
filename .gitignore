@@ -3,3 +3,6 @@ app/
 .dart_tool/
 build/
 *.ipa
+# مخرجات ci_android.sh
+dist/
+build-*.log

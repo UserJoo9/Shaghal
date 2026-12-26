@@ -1,0 +1,16 @@
+name: video_thumbnail
+description: >-
+  Drop-in بديل لحزمة video_thumbnail على أندرويد (thumbnailData بس). الحزمة الأصلية
+  قديمة وبتستخدم jcenter() اللي اتشال من Gradle 9، فبنطلّع اللقطة بـ FFmpegKit.
+  بتتستخدم في بناء أندرويد بس (setup_android.sh). iOS بيستخدم الحزمة الأصلية.
+version: 0.5.6
+publish_to: none
+
+environment:
+  sdk: ^3.0.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  ffmpeg_kit_flutter_new: ^5.0.0
+  path_provider: ^2.0.0

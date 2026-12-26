@@ -139,8 +139,8 @@ class TermsPage extends ConsumerWidget {
                       const SizedBox(height: 14),
                       Text(
                         s.t(
-                            'تحكم هذه الشروط استخدامك لتطبيق Shaghal، وهو مشغّل صوت وفيديو يعمل دون إنترنت على iOS. باستخدامك التطبيق فأنت توافق عليها.',
-                            'These Terms govern your use of Shaghal, an offline audio and video player for iOS. By using the App you agree to them.'),
+                            'تحكم هذه الشروط استخدامك لتطبيق Shaghal، وهو مشغّل صوت وفيديو يعمل دون إنترنت على iOS وأندرويد. باستخدامك التطبيق فأنت توافق عليها.',
+                            'These Terms govern your use of Shaghal, an offline audio and video player for iOS and Android. By using the App you agree to them.'),
                         style: const TextStyle(fontSize: 15, height: 1.5),
                       ),
                       for (final sec in secs) ...[
